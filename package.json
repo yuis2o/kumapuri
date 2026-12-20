@@ -1,0 +1,9 @@
+{
+  "name": "kumapuri",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs && node dev.mjs",
+    "build": "node build.mjs"
+  }
+}

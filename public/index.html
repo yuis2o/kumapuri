@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fff1f6">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>kumapuri｜写真にらくがき・LINEスタンプ</title>
+  <link rel="icon" href="assets/pink-bear.webp" type="image/webp">
+  <link rel="preload" as="image" href="assets/camera.svg">
+  <link rel="stylesheet" href="style.css?v=11">
+  <script defer src="brushes.js?v=11"></script>
+  <script defer src="adjust.js?v=11"></script>
+  <script defer src="app.js?v=11"></script>
+  <script defer src="library.js?v=9"></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mirror-icon" viewBox="0 0 24 24">
+      <path d="M12 2v3m0 4v6m0 4v3M8 5v14H2ZM16 5v14h6Z" stroke-width="1.8"/>
+      <path d="M16 5v14h6Z" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="news-icon" viewBox="0 0 24 24">
+      <path d="M4 10a7 7 0 0 1 14 0c0 5 3 5 2 7H2c-1-2 2-2 2-7ZM9 20q2 3 4 0"/>
+      <path d="M19 2v5m-2.5-2.5h5" stroke="#26afe7"/>
+    </symbol>
+    <symbol id="select-icon" viewBox="0 0 24 24"><path d="M9 3H4Q3 3 3 4V9M3 14V19Q3 20 4 20H8M14 3H19Q20 3 20 4V8"/><path d="M10 10L22 15L17 17L15 22Z"/></symbol>
+    <symbol id="resize-icon" viewBox="0 0 24 24"><path d="M4 10V4H10M20 14V20H14M4 4L20 20"/></symbol>
+    <symbol id="image-icon" viewBox="0 0 24 24">
+      <path d="M12 4H6Q3 4 3 7V17Q3 20 6 20H18Q21 20 21 17V12M3 17l5-5q1-1 2 0l3 3 2-2q1-1 2 0l4 4M19 2v7m-3.5-3.5h7"/>
+      <circle cx="12" cy="8.5" r="1.4" fill="currentColor" stroke="none"/>
+    </symbol>
+    <symbol id="save-icon" viewBox="0 0 24 24"><path d="M12 2.5v12m-5-5 5 5 5-5M3 15v3q0 3 3 3h12q3 0 3-3v-3"/></symbol>
+    <symbol id="pen-icon" viewBox="0 0 24 24"><path d="m3 21 1.5-6L16 3.5q1.5-1.5 3 0L21 5.5q1.5 1.5 0 3L9.5 20 3 21ZM13.5 6l5 5m-14 4 5 5"/></symbol>
+    <symbol id="stamp-icon" viewBox="0 0 24 24"><path d="M5 16v-2a2 2 0 0 1 2-2h2.6c1-2.5-1.5-4-1.5-6.2a3.9 3.9 0 0 1 7.8 0c0 2.2-2.5 3.7-1.5 6.2H17a2 2 0 0 1 2 2v2M3 16h18v4H3zM6 22h12"/></symbol>
+    <symbol id="undo-icon" viewBox="0 0 24 24"><path d="M9.5 4 3 10l6.5 6M4 10h10c5.5 0 7.5 3 7.5 6 0 2-1 3.5-2.5 4.5"/></symbol>
+    <symbol id="palette-icon" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20q3 0 2-3-1.6-4 3-4h1a4 4 0 0 0 4-4c0-5-5-9-10-9Z"/><g fill="currentColor" stroke="none"><circle cx="6.6" cy="13.2" r="1.6"/><circle cx="8.7" cy="8.2" r="1.6"/><circle cx="14.1" cy="6.8" r="1.6"/><circle cx="17.8" cy="10.5" r="1.6"/></g></symbol>
+    <symbol id="width-icon" viewBox="0 0 24 24"><path d="M4 5h16M4 11h16" stroke-width="2"/><path d="M4.8 18.5h14.4" stroke-width="5"/></symbol>
+    <symbol id="lock-icon" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11.5" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 15v2"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="share-icon" viewBox="0 0 24 24"><path d="m7.5 7 4.5-5 4.5 5M12 2v12M7 10H5q-2 0-2 2v7q0 2 2 2h14q2 0 2-2v-7q0-2-2-2h-2"/></symbol>
+    <path id="wave" d="M8 22C19 6 26 6 39 17S60 29 72 16 89 6 102 17"/>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="layers-icon" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="paste-icon" viewBox="0 0 24 24"><path d="M8 5H6a2 2 0 0 0-2 2v13q0 2 2 2h12q2 0 2-2V7q0-2-2-2h-2M9 12h6m-6 5h4"/><rect x="8" y="2" width="8" height="5" rx="2"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="hide" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12ZM2 2l20 20"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/></symbol>
+    <symbol id="pan-icon" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M9 5l3-3 3 3M5 9l-3 3 3 3M9 19l3 3 3-3m4-10 3 3-3 3"/></symbol>
+    <symbol id="fit-icon" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
+  </svg>
+  <main id="home">
+    <div class="home-content">
+      <h1>
+        <img class="mascot" src="assets/pink-bear.webp" alt="">
+        <img class="wordmark" src="assets/wordmark.svg" alt="kumapuri">
+      </h1>
+      <p class="prompt">なにをつくる？</p>
+      <div class="cards">
+        <div class="decoration" aria-hidden="true">
+          <img class="float-heart" src="assets/heart.svg" alt="">
+          <img class="float-sparkle" src="assets/sparkle.svg" alt="">
+          <img class="float-star" src="assets/star.svg" alt="">
+          <svg class="loop" viewBox="0 0 100 100"><path d="M4 72C47 82 81 24 52 28 24 33 43 93 93 46"/></svg>
+          <svg class="heart-line" viewBox="0 0 78 78"><path d="M25 67C-20 11 26-14 37 31 69-17 97 50 25 67Z"/></svg>
+        </div>
+        <button class="card" id="start-photo">
+          <span class="art photo-art">
+            <img class="camera" src="assets/camera.svg" alt="">
+            <img class="heart" src="assets/heart.svg" alt="">
+            <img class="shine" src="assets/sparkle.svg" alt="">
+          </span>
+          <span class="card-name"><svg><use href="#pen-icon"/></svg>写真にらくがき<svg class="next"><use href="#arrow"/></svg></span>
+        </button>
+        <button class="card" id="start-line">
+          <span class="art sticker-art"><img class="pink-face" src="assets/pink-bear.webp" alt=""><img class="heart" src="assets/neon-heart.svg" alt=""><img class="shine" src="assets/neon-sparkle.svg" alt=""></span>
+          <span class="card-name"><svg><use href="#layers-icon"/></svg>LINEスタンプ<svg class="next"><use href="#arrow"/></svg></span>
+        </button>
+      </div>
+      <button id="updates" aria-haspopup="dialog" aria-controls="history">
+        <span><svg aria-hidden="true"><use href="#news-icon"/></svg>更新履歴</span>
+        <time></time><span>すべて見る</span>
+      </button>
+      <p class="privacy"><svg><use href="#lock-icon"/></svg>写真は端末内で編集・公開は選んだスタンプだけ</p>
+    </div>
+  </main>
+  <dialog id="history" aria-labelledby="history-title">
+    <div class="dialog-head">
+      <h2 id="history-title"><svg aria-hidden="true"><use href="#news-icon"/></svg>更新履歴</h2>
+      <button class="close" aria-label="閉じる" autofocus><svg><use href="#close-icon"/></svg></button>
+    </div>
+    <ol tabindex="0" aria-label="新しい順">
+      <!-- Newest first. Dates are Japan local dates. -->
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 9</span>
+        <h3>スタンプや画像を左右・上下に反転</h3>
+        <p>「選択」でスタンプや元の写真を選んで反転できます。LINEスタンプではレイヤーごとの反転もできます。</p>
+        <p>ぷっくりペンの線が途切れる問題を修正し、iPadのツールパネルを広げました。トップページから過去の更新も読めます。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 8</span>
+        <h3>置いたスタンプをあとから調整</h3>
+        <p>「選択」で絵を選び、指で動かしたり、青い丸を引いて大きさを変えたりできます。LINEスタンプではレイヤーごとの調整もできます。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 7</span>
+        <h3>ぷっくりペンがゼリーのような質感に</h3>
+        <p>続けて描いた線がひとつにつながり、ふちがほんのり透けるようになりました。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 6</span>
+        <h3>ぷっくりペンに自然なツヤを追加</h3>
+        <p>線のカーブに沿って、やわらかな光が入るようになりました。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 5</span>
+        <h3>ぷっくりペンの光り方を調整</h3>
+        <p>繰り返し入っていた白い点と線を取り、陰影をやわらかくしました。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 4</span>
+        <h3>半透明ペンとパステルカラーを追加</h3>
+        <p>カクカクペンは線の両端だけが四角くなりました。らくがきは写真選びから始まり、スタンプ欄には自分で登録した絵が並びます。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 3</span>
+        <h3>自分だけのスタンプと新しいペン</h3>
+        <p>画像や手描きの絵をスタンプに登録し、好きなものだけを共有できます。ネオンやラメなどのペンを追加し、続けて描いた線がつながるようになりました。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 2</span>
+        <h3>JPEGとPNGの読み込みに対応</h3>
+        <p>どちらのモードでも両方の形式が使えます。スマホで描いているときに画面が動きにくくなりました。</p>
+      </li>
+      <li>
+        <time datetime="2026-12-20">2026年12月20日</time><span>Ver. 1</span>
+        <h3>kumapuriを公開</h3>
+        <p>「写真にらくがき」と「LINEスタンプ」が登場。写真に描いたり、レイヤーを重ねて透過PNGを作ったりできるようになりました。</p>
+      </li>
+    </ol>
+  </dialog>
+  <section id="editor" aria-label="編集画面" hidden>
+    <header>
+      <div class="bar">
+        <button id="back" aria-label="ホームへ戻る"><svg><use href="#down"/></svg><img class="mascot" src="assets/pink-bear.webp" alt=""><img class="wordmark" src="assets/wordmark.svg" alt="kumapuri"></button>
+        <div class="actions">
+          <label class="pill secondary" id="choose"><svg><use href="#image-icon"/></svg><span id="upload-label">写真を選ぶ</span>
+            <input id="file" type="file" accept="image/*" aria-label="写真を選ぶ">
+          </label>
+          <button id="paste" aria-label="貼り付け" title="貼り付け"><svg><use href="#paste-icon"/></svg><span>貼り付け</span></button>
+          <button class="pill primary" id="save" disabled><svg><use href="#save-icon"/></svg><span id="save-label">保存する</span></button>
+        </div>
+      </div>
+    </header>
+    <div class="workspace">
+      <section id="stage" aria-label="編集エリア">
+        <div class="frame">
+          <canvas id="photo" width="1" height="1" aria-label="らくがき用キャンバス"></canvas>
+          <div id="safe-zone" hidden></div>
+        </div>
+        <div id="selection" hidden>
+          <button id="resize-handle" type="button" aria-label="ドラッグしてサイズ変更" title="ドラッグでサイズ変更"><svg><use href="#resize-icon"/></svg></button>
+        </div>
+        <label for="file" id="photo-prompt" hidden>
+          <img src="assets/camera.svg" alt="">
+          <span class="pill primary"><svg><use href="#image-icon"/></svg>写真を選ぶ</span>
+          <span class="pick-hint">縦長・横長・正方形の写真に対応</span>
+        </label>
+        <div id="empty" hidden><svg><use href="#layers-icon"/></svg>ここに描くか、JPEG・PNGを追加</div>
+        <div class="loading" role="status" hidden>読み込み中…</div>
+      </section>
+      <div class="view-controls">
+        <div class="zoom">
+          <button id="zoom-out" aria-label="縮小">−</button>
+          <output id="zoom-value">100%</output>
+          <button id="zoom-in" aria-label="拡大">＋</button>
+          <button id="fit" title="全体を表示" aria-label="全体を表示"><svg><use href="#fit-icon"/></svg><span>全体</span></button>
+        </div>
+        <button id="pan" aria-pressed="false"><svg><use href="#pan-icon"/></svg>移動</button>
+        <button id="fold" aria-expanded="true" aria-controls="toolbox"><svg><use href="#down"/></svg><span>たたむ</span></button>
+      </div>
+      <section class="tools" id="toolbox" aria-label="らくがきツール">
+        <div id="line-controls" hidden>
+          <select id="format" aria-label="LINE用の画像サイズ">
+            <option value="sticker">スタンプ 370×320</option>
+            <option value="main">メイン 240×240</option>
+            <option value="tab">タブ 96×74</option>
+          </select>
+          <button id="layers" aria-pressed="false"><svg><use href="#layers-icon"/></svg><span>レイヤー</span><b id="layer-count"></b></button>
+        </div>
+        <div class="layer-tools" hidden>
+          <div class="layer-actions">
+            <button id="add-layer">＋ レイヤー</button>
+            <button id="up" aria-label="前面へ"><svg><use href="#down"/></svg></button>
+            <button id="down-layer" aria-label="背面へ"><svg><use href="#down"/></svg></button>
+            <button id="delete-layer" aria-label="削除"><svg><use href="#trash"/></svg></button>
+          </div>
+          <div id="layer-list"></div>
+          <div class="layer-scale">
+            <label for="layer-size">サイズ</label>
+            <input type="range" id="layer-size" min="5" max="400" value="100">
+            <output id="layer-value" for="layer-size">100%</output>
+          </div>
+        </div>
+        <div class="modes" role="group" aria-label="ツール">
+          <button id="pen" aria-pressed="true"><svg><use href="#pen-icon"/></svg>ペン</button>
+          <button id="stamp" aria-pressed="false"><svg><use href="#stamp-icon"/></svg>スタンプ</button>
+          <button id="select" aria-pressed="false"><svg><use href="#select-icon"/></svg>選択</button>
+        </div>
+        <div class="select-tools" hidden>
+          <div class="select-heading">
+            <span id="selection-tip">動かすものをタップ</span>
+            <div id="mirror" role="group" aria-label="反転" hidden>
+              <button id="flip-x" title="左右反転" aria-label="左右反転"><svg><use href="#mirror-icon"/></svg><span>左右反転</span></button>
+              <button id="flip-y" title="上下反転" aria-label="上下反転"><svg><use href="#mirror-icon"/></svg><span>上下反転</span></button>
+            </div>
+            <button id="center-item">中央へ</button>
+            <button id="done-item">完了</button>
+          </div>
+          <div id="object-list" role="group" aria-label="編集するものを選択"></div>
+        </div>
+        <div class="pen-tools">
+          <div class="styles" role="group" aria-label="ペンの種類">
+          </div>
+          <div class="colors">
+            <h2><svg><use href="#palette-icon"/></svg><span id="color-label">カラー</span></h2>
+            <div class="palette-tabs" role="group" aria-label="カラーパレット">
+              <button id="standard" aria-pressed="true">基本</button>
+              <button id="pastel" aria-pressed="false">パステル</button>
+            </div>
+            <div id="palette" role="group" aria-labelledby="color-label">
+              <label id="custom" title="好きな色を作る">
+                <input type="color" id="picker" aria-label="好きな色を作る" value="#ff4893">
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="stamp-tools" hidden>
+          <h2>マイスタンプ</h2>
+          <div id="stamps" role="group" aria-label="登録したスタンプ" hidden></div>
+          <p id="stamp-hint">好きな画像や手描きの絵をスタンプにしよう</p>
+          <div class="stamp-actions">
+            <label><svg><use href="#image-icon"/></svg>画像を登録<input type="file" id="quick-stamp" accept="image/png,image/jpeg" aria-label="スタンプ画像を登録"></label>
+            <button id="make-open"><svg><use href="#pen-icon"/></svg>手描きで作る</button>
+            <button id="library-open"><svg><use href="#stamp-icon"/></svg>スタンプ帳</button>
+          </div>
+        </div>
+        <div class="size">
+          <h2><svg><use href="#width-icon"/></svg><label id="size-label" for="size">太さ</label><output id="value" for="size"></output></h2>
+          <div class="range">
+            <span></span>
+            <input id="size" type="range" min="1" max="24" value="7">
+            <span></span>
+          </div>
+        </div>
+        <div class="history">
+          <button id="undo" disabled><svg><use href="#undo-icon"/></svg>ひとつ戻す</button>
+          <button id="redo" aria-label="やり直す" disabled><svg><use href="#undo-icon"/></svg><span>やり直す</span></button>
+        </div>
+      </section>
+    </div>
+  </section>
+  <dialog id="paste-dialog" aria-labelledby="paste-title">
+    <div class="dialog-head"><h2 id="paste-title">画像を貼り付け</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
+    <p>写真アプリで画像をコピーしてから、下の枠を長押しして「ペースト」を選んでください。</p>
+    <div id="paste-zone" contenteditable="true" role="textbox" aria-label="画像をペースト" spellcheck="false"></div>
+    <p id="paste-status" role="status"></p>
+  </dialog>
+  <dialog id="export" aria-labelledby="export-title">
+    <div class="dialog-head">
+      <h2 id="export-title">画像を保存</h2>
+      <button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button>
+    </div>
+    <img id="result" alt="保存する画像のプレビュー">
+    <strong id="details"></strong><p class="guide"></p>
+    <button class="pill primary" id="share" hidden><svg><use href="#share-icon"/></svg>共有して保存</button>
+    <a class="pill primary" id="download" download="kumapuri.png"><svg><use href="#save-icon"/></svg>ダウンロード</a>
+  </dialog>
+  <dialog id="replace" aria-labelledby="replace-title">
+    <div class="dialog-head"><h2 id="replace-title">写真を入れ替えますか？</h2></div>
+    <p>今の写真に描いたらくがきは消えます。</p>
+    <div class="choices">
+      <button class="pill secondary close">キャンセル</button>
+      <button class="pill primary" id="accept">入れ替える</button>
+    </div>
+  </dialog>
+  <dialog id="library">
+<div class="dialog-head"><h2>スタンプ帳</h2><button class="close" aria-label="閉じる">×</button></div>
+<div class="tabs"><button id="mine-tab">マイスタンプ</button><button id="community-tab">みんなのスタンプ</button></div>
+<div id="own"><div class="stamp-links"><button id="draw-new">手描きで作る</button><label>画像を登録<input type="file" id="stamp-file" accept="image/png,image/jpeg"></label></div></div>
+<p id="lib-message" role="status"></p>
+<div id="library-grid"></div><button class="pill secondary" id="more" hidden>もっと見る</button>
+</dialog>
+<dialog id="maker">
+<div class="dialog-head"><h2>手描きスタンプ</h2><button class="close" aria-label="閉じる">×</button></div>
+<canvas width="512" height="512" id="pad"></canvas>
+<div class="styles" id="nibs"></div>
+<div class="maker-colors">
+  <div class="palette-tabs" role="group" aria-label="スタンプ用カラーパレット">
+    <button id="maker-standard" aria-pressed="true">基本</button><button id="maker-pastel" aria-pressed="false">パステル</button>
+  </div>
+  <div id="inks"></div>
+</div>
+<div class="maker-row">太さ<input type="range" min="2" max="42" value="14" id="thick"><button id="revert">戻す</button></div>
+<button class="pill primary" id="done">登録へ進む</button></dialog>
+<dialog id="stamp-detail"><div class="dialog-head"><h2 id="stamp-title">スタンプ</h2><button class="close" aria-label="閉じる">×</button></div>
+<img id="stamp-preview" alt="登録するスタンプ"><p id="explain" role="status"></p>
+<button id="register-stamp" class="pill primary">この端末に登録</button>
+<button id="use-stamp" class="pill primary">このスタンプを使う</button>
+<button id="publish-stamp" class="pill secondary">みんなに公開する</button>
+<button id="confirm-publish" class="pill primary">同意して公開</button>
+<button id="unpublish-stamp" class="pill secondary">公開を取り消す</button>
+<button id="confirm-unpublish" class="pill primary">公開を取り消す</button>
+<button id="report" class="pill secondary">通報して非表示</button>
+<button id="remove">端末から削除</button><button id="abort">キャンセル</button>
+</dialog>
+<div class="notice" role="alert" hidden></div>
+</body>
+</html>
