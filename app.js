@@ -1,0 +1,1514 @@
+'use strict';
+
+const $ = selector => document.querySelector(selector);
+const canvas = $('#photo');
+const ctx = canvas.getContext('2d');
+const base = document.createElement('canvas');
+const beforeStroke = document.createElement('canvas');
+const colors = [
+  ['ピンク', '#ff4893'], ['レッド', '#ff646b'], ['オレンジ', '#ff9c4c'],
+  ['イエロー', '#ffdb3d'], ['ミント', '#53deb1'], ['水色', '#5bcaff'],
+  ['ブルー', '#6086fa'], ['パープル', '#b586fb'], ['うすピンク', '#ffb0d6'],
+  ['ホワイト', '#ffffff'], ['ブラック', '#39323e']
+];
+const pastels = [
+  ['さくら', '#ffcadb'], ['コーラル', '#ffb6b0'], ['ピーチ', '#ffd3af'],
+  ['バニラ', '#fff3a3'], ['メロン', '#d6f6ac'], ['ミルキーミント', '#a3efdb'],
+  ['ベビーブルー', '#b3e9ff'], ['ペリウィンクル', '#bfcfff'], ['ラベンダー', '#dfc4ff'],
+  ['ライラックピンク', '#f9ceff'], ['ミルクティー', '#efd7bd']
+];
+const pens = {
+  normal:'ふつう', translucent:'半透明', outline:'ふちどり',
+  neon:'ネオン', blackneon:'黒ネオン', pixel:'カクカク',
+  puffy:'ぷっくり', glitter:'ラメ', stitch:'ステッチ'
+};
+let batch=0;
+// Count from the last pen lift, so a word can take longer than the pause.
+const joinPauseMs = 6000;
+function groupStroke(action,last){
+  const join=last?.kind==='pen' && last.batch===batch && last.style===action.style && last.color===action.color && performance.now()-last.end<joinPauseMs;
+  action.batch=join?last.batch:++batch;
+}
+const settings = {
+  mode: 'pen', style: 'normal', stamp: null,
+  normal:'#ff4893', translucent:'#ff4893', outline:'#ff4893',
+  neon:'#5bcaff', blackneon:'#ff4893', pixel:'#b586fb',
+  puffy:'#ff4893', glitter:'#ffdb3d', stitch:'#5bcaff',
+  penSize: 7, eraserSize: 18, stampSize: 64
+};
+let palette = colors;
+const edits = [];
+// A placement and a subsequent change are distinct, reversible edits.
+const photoHistory = [];
+// The photo is always below the artwork and keeps its original pixels.
+const photoSign = {x:1,y:1};
+function drawBase(target){
+  target.save();
+  target.translate(photoSign.x<0?base.width:0,photoSign.y<0?base.height:0);
+  target.scale(photoSign.x,photoSign.y);
+  target.drawImage(base,0,0);
+  target.restore();
+}
+function photoEdit(at,added,removeCount=added.length){
+  const removed=edits.splice(at,removeCount,...added);
+  photoHistory.length=cursor;
+  photoHistory.push({at,added,removed});
+  cursor++;
+}
+let cursor = 0;
+let active = null;
+let frameId = 0;
+let ready = false;
+let loading = false;
+let messageTimer;
+
+function notify(message) {
+  const notice = $('.notice');
+  clearTimeout(messageTimer);
+  notice.textContent = message;
+  notice.hidden = false;
+  messageTimer = setTimeout(() => notice.hidden = true, 4000);
+}
+
+function pressed(element, state) {
+  element.setAttribute('aria-pressed', String(state));
+}
+
+const editor = $('#editor');
+const stage = $('#stage');
+const photoFrame = $('.frame');
+let line = false;
+let pan = false;
+let layersOpen = false;
+let hasPhoto = false;
+
+const formats = {sticker:[370,320], main:[240,240], tab:[96,74]};
+function newLayer(layers=[]) {
+  const id = Math.max(0,...layers.map(layer=>layer.id))+1;
+  return {id, name:'レイヤー ' + id, visible:true, items:[], factor:1};
+}
+function emptySheet(){
+  const first = newLayer();
+  return {format:'sticker', selected:first.id, layers:[first]};
+}
+let sheet = emptySheet();
+const timeline = [sheet];
+let index = 0;
+function currentLayer() { return sheet.layers.find(l => l.id === sheet.selected); }
+
+function updateButtons() {
+  $('#undo').disabled = !(line ? index : cursor) || loading;
+  $('#redo').disabled = (line ? index === timeline.length - 1 : cursor === photoHistory.length) || loading;
+  $('#mini-undo').disabled=$('#undo').disabled;
+  $('#mini-redo').disabled=$('#redo').disabled;
+  $('#mini-back').disabled=loading;
+  const first=sheet.layers[0];
+  const blank=sheet.format==='sticker' && sheet.layers.length===1 && first.id===1 &&
+              first.visible && first.items.length===0;
+  $('#reset').disabled = !ready || loading || (line ? blank : !edits.length);
+  $('#save').disabled = !ready || loading;
+  $('#file').disabled = $('#back').disabled = $('#paste').disabled = $('#format').disabled = loading;
+  $('.loading').hidden = !loading;
+  editor.classList.toggle('needs-photo', !ready);
+  $('#photo-prompt').hidden = ready || loading;
+  photoFrame.hidden = !ready;
+}
+
+function updateSize() {
+  const pen=settings.mode==='pen';
+  const eraser=settings.mode==='eraser';
+  const target=currentTarget();
+  const slider=layersOpen?$('#layer-size'):$('#size');
+  if(!layersOpen)$('#size-label').textContent=pen||eraser?'太さ':'サイズ';
+  const info=target?scaleInfo(target):null;
+  const value=info?info.value:pen?settings.penSize:eraser?settings.eraserSize:settings.stampSize;
+  slider.min=info?info.min:pen||eraser?1:8;
+  slider.max=info?info.max:pen?24:eraser?72:360;
+  if(eraser)for(const b of document.querySelectorAll('[data-diameter]'))pressed(b,+b.dataset.diameter===settings.eraserSize);
+  slider.disabled=!target&&(layersOpen||settings.mode==='select');
+  slider.value=Math.round(value);
+  showValue(slider,info?.percent);
+}
+
+function updateTools() {
+  const pen = settings.mode === 'pen';
+  const eraser = settings.mode === 'eraser';
+  pressed($('#layers'),layersOpen);
+  pressed($('#pan'),pan);
+  stage.classList.toggle('moving',pan || layersOpen || settings.mode==='select');
+  $('.layer-tools').hidden = !layersOpen;
+  $('.size').hidden = layersOpen;
+  pressed($('#pen'), pen && !layersOpen);
+  pressed($('#eraser'), eraser && !layersOpen);
+  pressed($('#mini-pen'),pen && !pan && !layersOpen);
+  pressed($('#mini-eraser'),eraser && !pan && !layersOpen);
+  $('.eraser-tools').hidden=!eraser || layersOpen;
+  if(eraser)$('#eraser-note').textContent=line?'選択中のレイヤーだけを消します。':'元の写真は残して、線やスタンプを消します。';
+  pressed($('#stamp'), settings.mode==='stamp' && !layersOpen);
+  pressed($('#select'), settings.mode==='select' && !layersOpen);
+  $('.pen-tools').hidden = !pen || layersOpen;
+  $('.stamp-tools').hidden = settings.mode!=='stamp' || layersOpen;
+  $('.select-tools').hidden = settings.mode!=='select' || layersOpen;
+  for(const id in pens) pressed($('#'+id),settings.style===id);
+  $('#color-label').textContent = settings.style === 'outline' ? 'ふちの色' : 'カラー';
+  const color = settings[settings.style];
+  $('#picker').value = color;
+  $('#palette').querySelectorAll('button').forEach(btn => pressed(btn, btn.value === color));
+  const custom = !palette.some(([, hex]) => hex === color);
+  $('#custom').classList.toggle('picked', custom);
+  $('#custom').style.setProperty('--swatch', custom ? color : '');
+  $('#stamps').querySelectorAll('button').forEach(btn => pressed(btn,btn.value === settings.stamp?.id));
+  syncSelection();
+}
+
+function switchPalette(next){
+  palette=next;
+  pressed($('#standard'),next===colors);
+  pressed($('#pastel'),next===pastels);
+  for (const old of $('#palette').querySelectorAll('button')) old.remove();
+  for (const [name, hex] of next) {
+    const swatch = document.createElement('button');
+    swatch.setAttribute('aria-label', name);
+    swatch.style.setProperty('--swatch', hex);
+    if (hex === '#ffffff') swatch.className = 'white';
+    if (next===pastels || ['#ffffff','#ffdb3d','#ffb0d6'].includes(hex)) swatch.style.setProperty('--ring','#ff61a5');
+    swatch.value = hex;
+    swatch.onclick = () => {
+      if(settings[settings.style]!==hex) batch++;
+      settings[settings.style] = hex;
+      updateTools();
+    };
+    $('#palette').insertBefore(swatch, $('#custom'));
+  }
+  updateTools();
+}
+$('#standard').onclick = () => switchPalette(colors);
+$('#pastel').onclick = () => switchPalette(pastels);
+
+for (const mode of ['pen','eraser','stamp','select']) {
+  $('#'+mode).onclick=()=>{
+    cancelGesture();
+    placeNext=false;
+    if(mode!=='select')picked=null;
+    layersOpen=pan=false;
+    settings.mode=mode;
+    updateTools();
+  };
+}
+for (const b of document.querySelectorAll('[data-diameter]')) {
+  b.onclick=()=>{settings.eraserSize=+b.dataset.diameter;updateSize()};
+}
+for(const id of ['back','undo','redo','pen','eraser']){
+  $('#mini-'+id).onclick=()=>$('#'+id).click();
+}
+function penButton(style){
+  const b=document.createElement('button'), c=document.createElement('canvas');
+  c.width=170;c.height=56;
+  drawBrush(c.getContext('2d'),[{style,color:settings[style],size:12,points:Array.from({length:70},(_,i)=>({x:18+1.95*i,y:28-12*Math.sin(i*.103)}))}]);
+  b.append(c,pens[style]);return b;
+}
+$('.styles').replaceChildren();
+for (const style in pens) {
+  const b=penButton(style);b.id=style;$('.styles').append(b);
+  $('#' + style).onclick = () => {
+    if(settings.style!==style)batch++;
+    settings.style = style;
+    updateTools();
+  };
+}
+switchPalette(colors);
+$('#picker').oninput = e => {
+  batch++; settings[settings.style] = e.target.value;
+  updateTools();
+};
+for(const slider of [$('#size'),$('#layer-size')]){
+  slider.oninput=()=>adjustSize(slider);
+  slider.onchange=slider.onblur=()=>endSliding();
+}
+$('#flip-x').onclick=()=>flipSelection('x');
+$('#flip-y').onclick=()=>flipSelection('y');
+$('#center-item').onclick=centerItem;
+$('#done-item').onclick=()=>{
+  picked=null; updateTools();
+};
+$('#resize-handle').onkeydown=e=>{
+  if(['ArrowRight','ArrowDown','ArrowLeft','ArrowUp'].includes(e.key)){
+    e.preventDefault();
+    nudgeScale(e.key==='ArrowRight'||e.key==='ArrowDown'?1.1:1/1.1);
+  }
+};
+function stampDimensions({stamp,size}){
+  const scale=size/Math.max(stamp.naturalWidth,stamp.naturalHeight);
+  return {width:stamp.naturalWidth*scale,height:stamp.naturalHeight*scale};
+}
+
+// The displayed bitmap is also the PNG source. The frame and the controls are DOM only.
+function render(action, ctx = canvas.getContext('2d')) {
+  if(action.kind==='erase')return erasePath(ctx,action);
+  ctx.imageSmoothingQuality = 'high';
+  if (action.kind === 'image') {
+    const [w,h] = formats[action.format];
+    ctx.drawImage(action.bitmap, Math.floor((w-action.width)/2), Math.floor((h-action.height)/2), action.width, action.height);
+    return;
+  }
+  if (action.kind === 'stamp') {
+    const {x, y, stamp} = action;
+    const {width,height}=stampDimensions(action);
+    ctx.drawImage(stamp, x-width/2, y-height/2, width, height);
+    return;
+  }
+  drawBrush(ctx,[action]);
+}
+function erasePath(target,stroke){
+  target.save();
+  target.globalCompositeOperation='destination-out';
+  drawBrush(target,[{...stroke,style:'normal',color:'#000000'}]);
+  target.restore();
+}
+
+// A joined word is one selectable object. Attach the cut to that object in
+// its original coordinate space, so moving or flipping it moves the hole too.
+function groupEnd(items,start){
+  let end=start+1;
+  const item=items[start];
+  if(item.kind==='pen')while(end<items.length && items[end].batch===item.batch)end++;
+  return end;
+}
+function erasedItems(items,stroke){
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  const r=stroke.size/2;
+  for(const p of stroke.points){
+    left=Math.min(left,p.x-r);top=Math.min(top,p.y-r);
+    right=Math.max(right,p.x+r);bottom=Math.max(bottom,p.y+r);
+  }
+  let next=items;
+  for(let i=0;i<items.length;){
+    const item=items[i],end=groupEnd(items,i),pose=coordinates(item);
+    for(let j=i;j<end;j++){
+      const b=itemBounds(items[j],pose,true);
+      if(b.left>right || b.top>bottom || b.right<left || b.bottom<top)continue;
+      if(next===items)next=items.slice();
+      next[i]={...item,cuts:[...(item.cuts||[]),{stroke,pose}]};
+      break;
+    }
+    i=end;
+  }
+  return next;
+}
+
+// Isolate only the visible area of the affected group. Never apply
+// destination-out to the base photograph or to another LINE layer.
+function paintGroup(target,group,large){
+  const first=group[0];
+  const paint=c=>first.kind==='pen'?drawBrush(c,group,large):render(first,c);
+  if(!first.cuts)return paint(target);
+  const m=target.getTransform();
+  const pose={x:m.e,y:m.f,s:Math.abs(m.a),flipX:m.a<0,flipY:m.d<0};
+  let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+  for(const item of group){
+    const b=itemBounds(item,pose,true);
+    left=Math.min(left,b.left);top=Math.min(top,b.top);
+    right=Math.max(right,b.right);bottom=Math.max(bottom,b.bottom);
+  }
+  left=Math.max(0,Math.floor(left)-2);
+  top=Math.max(0,Math.floor(top)-2);
+  const w=Math.min(target.canvas.width,Math.ceil(right)+2)-left;
+  const h=Math.min(target.canvas.height,Math.ceil(bottom)+2)-top;
+  if(w<=0 || h<=0)return;
+  const tile=document.createElement('canvas');
+  tile.width=w;tile.height=h;
+  const c=tile.getContext('2d');
+  c.setTransform(m.a,m.b,m.c,m.d,m.e-left,m.f-top);
+  paint(c);
+  for(const {stroke,pose:t} of first.cuts){
+    c.save();
+    c.scale((t.flipX?-1:1)/t.s,(t.flipY?-1:1)/t.s);
+    c.translate(-t.x,-t.y);
+    erasePath(c,stroke);
+    c.restore();
+  }
+  target.resetTransform();
+  target.drawImage(tile,left,top);
+  tile.width=tile.height=0;
+}
+function replay(items,target,layer=false,large=false){
+  for(let i=0;i<items.length;){
+    const item=items[i],end=groupEnd(items,i);
+    target.save();
+    if(layer||item.transform){
+      const t=coordinates(item);
+      target.translate(t.x,t.y);
+      target.scale(t.flipX?-t.s:t.s,t.flipY?-t.s:t.s);
+    }
+    paintGroup(target,items.slice(i,end),large);
+    target.restore();
+    i=end;
+  }
+}
+
+// LINE keeps small immutable snapshots. Unchanged layers and bitmap sources are shared.
+function renderLayer(layer, transient, target = ctx, large=false) {
+  const items=transient?[...layer.items,{...transient,format:sheet.format}]:layer.items;
+  replay(items,target,true,large);
+}
+
+function composite(action=null,previewLayer=null) {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(10,10,canvas.width - 20,canvas.height - 20);
+  ctx.clip();
+  for (const layer of sheet.layers) {
+    if (!layer.visible) continue;
+    const onTarget = layer.id === sheet.selected;
+    renderLayer(layer.id===previewLayer?.id?previewLayer:layer,onTarget?action:null);
+  }
+  ctx.restore();
+  $('#empty').hidden = !!action || sheet.layers.some(l => l.items.length);
+}
+
+function record(changes) {
+  sheet = {...sheet, ...changes};
+  timeline.length = index + 1;
+  timeline.push(sheet);
+  if (timeline.length > 100) timeline.shift();
+  index = timeline.length - 1;
+  restore();
+}
+
+function changeLayer(layer) {
+  record({layers:sheet.layers.map(l => l.id === layer.id ? layer : l)});
+}
+
+function addLayer(item = null) {
+  batch++;
+  if (sheet.layers.length >= 16) return notify('レイヤーは16枚までです。');
+  const layer = newLayer(sheet.layers);
+  if (item) {
+    layer.name = item.type + ' ' + layer.id;
+    layer.items = [item];
+  }
+  record({layers:[...sheet.layers, layer],selected:layer.id});
+  $('#layer-list').scrollTop = 0;
+}
+
+function reorder(step) {
+  const layers = sheet.layers.slice();
+  const i = layers.indexOf(currentLayer());
+  if (!layers[i+step]) return;
+  [layers[i+step],layers[i]] = [layers[i],layers[i+step]];
+  record({layers});
+}
+
+function updateLayers() {
+  $('#layer-count').textContent = sheet.layers.length;
+  $('#format').value = sheet.format;
+  if (!layersOpen) return;
+  const list = $('#layer-list');
+  const scroll = list.scrollTop;
+  list.replaceChildren();
+  for (const layer of [...sheet.layers].reverse()) {
+    const row = document.createElement('div');
+    row.className = 'layer-row' + (sheet.selected === layer.id ? ' selected' : '');
+    const visibility = document.createElement('button');
+    visibility.className = 'visibility';
+    visibility.setAttribute('aria-label', layer.name + (layer.visible ? 'を隠す' : 'を表示'));
+    visibility.innerHTML = '<svg><use href="#' + (layer.visible ? 'eye' : 'hide') + '"/></svg>';
+    pressed(visibility, layer.visible);
+    visibility.onclick = () => changeLayer({...layer, visible: !layer.visible});
+    const select = document.createElement('button');
+    select.className = 'select-layer';
+    pressed(select, sheet.selected === layer.id);
+    const tile = document.createElement('canvas');
+    tile.className = 'tile';
+    tile.width = canvas.width;
+    tile.height = canvas.height;
+    renderLayerThumbnail(layer,tile);
+    select.append(tile,layer.name);
+    select.onclick = () => {
+      sheet = {...sheet,selected:layer.id};
+      timeline[index] = sheet;
+      updateLayers();
+      syncSelection();
+    };
+    row.append(visibility, select);
+    list.append(row);
+  }
+  list.scrollTop = scroll;
+  const i = sheet.layers.indexOf(currentLayer());
+  $('#up').disabled = i === sheet.layers.length - 1;
+  $('#down-layer').disabled = i === 0;
+  $('#add-layer').disabled = sheet.layers.length >= 16;
+}
+
+function renderLayerThumbnail(layer,tile) {
+  const context = tile.getContext('2d');
+  context.beginPath();
+  context.rect(10,10,tile.width-20,tile.height-20);
+  context.clip();
+  renderLayer(layer,null,context);
+}
+
+$('#add-layer').onclick = () => addLayer();
+$('#delete-layer').onclick = () => {
+  const layers = sheet.layers.filter(l => l.id !== sheet.selected);
+  if (!layers.length) layers.push(newLayer());
+  record({layers, selected:layers[layers.length-1].id});
+};
+$('#up').onclick = () => reorder(1);
+$('#down-layer').onclick = () => reorder(-1);
+$('#layers').onclick = () => {
+  batch++;
+  cancelGesture();
+  picked=null;
+  layersOpen = !layersOpen;
+  pan = false;
+  updateTools();
+  updateLayers();
+};
+$('#format').onchange = e => {
+  batch++;
+  cancelGesture();
+  picked=null;
+  record({format:e.target.value});
+};
+
+function sizeCanvas(w,h) {
+  if (canvas.width === w && canvas.height === h) return;
+  canvas.width = w;
+  canvas.height = h;
+  $('#safe-zone').style.inset = (1000/h) + '% ' + (1000/w) + '%';
+  fit();
+}
+
+function restore() {
+  if (line) {
+    sizeCanvas(...formats[sheet.format]);
+    composite();
+    updateLayers();
+  } else {
+    sizeCanvas(base.width, base.height);
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    drawBase(ctx);
+    replay(edits,ctx);
+  }
+  updateButtons();
+  syncSelection();
+}
+function travel(step) {
+  batch++;
+  cancelGesture();
+  picked=null;
+  if (line) {
+    if (!timeline[index + step]) return;
+    index += step;
+    sheet = timeline[index];
+  } else {
+    const entry=photoHistory[step>0?cursor:cursor-1];
+    if(!entry)return;
+    const {at,removed,added}=entry;
+    if(entry.flip)photoSign[entry.flip]*=-1;
+    else if(step>0)edits.splice(at,removed.length,...added);
+    else edits.splice(at,added.length,...removed);
+    cursor+=step;
+  }
+  restore();
+}
+$('#undo').onclick = () => travel(-1);
+$('#redo').onclick = () => travel(1);
+
+const resetDialog = $('#reset-dialog');
+$('#reset').onclick = () => {
+  cancelGesture();
+  $('#reset-title').textContent = line ? 'LINEスタンプを初期化？' : 'らくがきをリセット？';
+  $('#reset-info').textContent = line
+    ? 'すべてのレイヤーを消して、370 × 320pxの透明なレイヤー1枚に戻します。スタンプ帳はそのままです。'
+    : '今の写真はそのままに、描いた線と貼ったスタンプをすべて消します。';
+  resetDialog.showModal();
+};
+$('#confirm-reset').onclick = () => {
+  resetDialog.close();
+  batch++;
+  picked = null;
+  placeNext = layersOpen = pan = false;
+  settings.mode = 'pen';
+  // A reset is a single undoable edit, isolated to the current document.
+  if(line) record(emptySheet());
+  else {
+    photoEdit(0,[],edits.length);
+    restore();
+  }
+  updateTools();
+  fit();
+};
+
+// Only the view changes when zooming. The bitmap and all strokes stay in file pixels.
+const view = {zoom:1, x:0, y:0, width:0, height:0};
+const pointers = new Map();
+let pinch = null;
+let drag = null;
+const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
+
+function layout() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  const scale = Math.min(w / canvas.width, h / canvas.height) * view.zoom;
+  const width = canvas.width * scale, height = canvas.height * scale;
+  if (view.width) {
+    view.x *= width / view.width;
+    view.y *= height / view.height;
+  }
+  view.width = width;
+  view.height = height;
+  position();
+}
+
+function position() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  // When the entire picture fits, a second fingertip must not nudge it.
+  const bounds = (d,v) => view.zoom === 1 ? 0 : Math.max(0,(d-v)/2) + Math.min(d,v)*.30;
+  const mx = bounds(view.width,w), my = bounds(view.height,h);
+  view.x = clamp(view.x,-mx,mx);
+  view.y = clamp(view.y,-my,my);
+  // CSS-sized frames keep the browser from trying to allocate a 64x canvas.
+  photoFrame.style.width = view.width + 'px';
+  photoFrame.style.height = view.height + 'px';
+  photoFrame.style.left = ((w-view.width)/2 + view.x) + 'px';
+  photoFrame.style.top = ((h-view.height)/2 + view.y) + 'px';
+  $('#zoom-value').textContent = Math.round(100*view.zoom) + '%';
+  $('#zoom-in').disabled = view.zoom >= 64;
+  $('#zoom-out').disabled = view.zoom <= 1;
+  $('#pan').disabled = view.zoom <= 1;
+  $('.view-controls').classList.toggle('zoomed',view.zoom>1);
+  drawSelection();
+  if (view.zoom === 1 && pan) {
+    pan = false;
+    updateTools();
+  }
+}
+
+function fit() {
+  view.zoom = 1;
+  view.x = view.y = 0;
+  layout();
+}
+
+function zoomBy(factor, anchor = {x:0,y:0}, destination = anchor) {
+  const zoom = clamp(view.zoom * factor,1,64);
+  const k = zoom / view.zoom;
+  view.x = destination.x + (view.x - anchor.x)*k;
+  view.y = destination.y + (view.y - anchor.y)*k;
+  view.zoom = zoom;
+  view.width *= k;
+  view.height *= k;
+  if (zoom === 1 && factor < 1 && anchor === destination) fit();
+  else position();
+}
+
+function local(event) {
+  const r = stage.getBoundingClientRect();
+  return {x:event.clientX-r.x-r.width/2, y:event.clientY-r.y-r.height/2};
+}
+function twoFingers() {
+  const [a,b] = pointers.values();
+  return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, length:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+}
+
+$('#zoom-in').onclick = () => zoomBy(2);
+$('#zoom-out').onclick = () => zoomBy(.5);
+$('#fit').onclick = fit;
+$('#pan').onclick = () => { pan = !pan; updateTools(); };
+$('#fold').onclick = () => {
+  cancelGesture();
+  const folded = editor.classList.toggle('folded');
+  $('#fold').setAttribute('aria-expanded',String(!folded));
+  $('#fold span').textContent = folded ? 'ツール' : 'たたむ';
+  $('#fold').setAttribute('aria-label',folded?'ツールを開く':'たたむ');
+  layout();
+};
+
+// A Pencil tap with slight tip movement can end without a Safari click.
+// Handle pen releases directly. Keep real finger, mouse and keyboard clicks.
+const viewControls = $('.view-controls');
+let penButtonDown = null, penRelease = null;
+viewControls.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'pen' || e.button !== 0) return;
+  const button = e.target.closest('button:enabled');
+  if (!button) return;
+  e.preventDefault();
+  penButtonDown = {button, id:e.pointerId};
+});
+document.addEventListener('pointerup', e => {
+  if (penButtonDown?.id !== e.pointerId || e.pointerType !== 'pen') return;
+  const {button} = penButtonDown;
+  penButtonDown = null;
+  const r = button.getBoundingClientRect();
+  const x=e.clientX, y=e.clientY;
+  e.preventDefault();
+  penRelease = {button, x, y, time:performance.now()};
+  if (x>=r.left-3 && x<=r.right+3 && y>=r.top-3 && y<=r.bottom+3) button.click();
+}, true);
+document.addEventListener('pointercancel', e => {
+  if (penButtonDown?.id === e.pointerId) penButtonDown = null;
+}, true);
+window.addEventListener('blur', () => { penButtonDown = penRelease = null; });
+document.addEventListener('pointerdown', () => { penRelease = null; }, true);
+document.addEventListener('click', e => {
+  // Folding can move the toolbar before the compatibility click arrives.
+  if (!penRelease || (!e.detail && !e.pointerType)) return;
+  const {button,x,y,time} = penRelease;
+  if (performance.now()-time < 700 &&
+      (button.contains(e.target) || Math.hypot(e.clientX-x,e.clientY-y)<10)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    penRelease = null;
+  }
+}, true);
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (!active) zoomBy(Math.exp(-e.deltaY*.003),local(e));
+}, {passive:false});
+new ResizeObserver(layout).observe(stage);
+
+function discardStroke() {
+  cancelAnimationFrame(frameId);
+  frameId = 0;
+  if (active) {
+    active = null;
+    restore();
+  }
+}
+function cancelGesture() {
+  endSliding();
+  pointers.clear();
+  pinch = drag = null;
+  discardStroke();
+}
+stage.onpointerdown = event => {
+  if (event.button !== 0 || !ready || loading) return;
+  endSliding();
+  stage.setPointerCapture(event.pointerId);
+  const p = local(event);
+  pointers.set(event.pointerId,p);
+  if (pointers.size >= 2) {
+    if(pointers.size===2 && active?.action.kind==='adjust'){
+      startObjectPinch();
+      return;
+    }
+    if(active?.action.multi)return;
+    discardStroke();
+    drag=null;
+    pinch=twoFingers();
+    return;
+  }
+  if(pan){drag=p;return}
+  const rect=canvas.getBoundingClientRect();
+  if(event.target.closest('#resize-handle')){
+    beginAdjustment(event,currentTarget(),true);
+    return;
+  }
+  if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)return;
+  if(layersOpen || settings.mode==='select' || settings.mode==='stamp'){
+    if(pickAt(event,pointAt(event,rect)))return;
+  }
+  if(line&&!currentLayer().visible)return notify('選んだレイヤーを表示してから編集してください。');
+  start(event);
+};
+stage.onpointermove = event => {
+  if (!pointers.has(event.pointerId)) return;
+  const p = local(event);
+  pointers.set(event.pointerId,p);
+  if (pinch && pointers.size >= 2) {
+    const next = twoFingers();
+    zoomBy(next.length / pinch.length,pinch,next);
+    pinch = next;
+  } else if (drag) {
+    view.x += p.x - drag.x;
+    view.y += p.y - drag.y;
+    position();
+    drag = p;
+  } else if (active?.action.multi || active?.id === event.pointerId) {
+    extend(event);
+    if (!frameId) frameId = requestAnimationFrame(previewStroke);
+  }
+};
+stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = event => {
+  if (!pointers.delete(event.pointerId)) return;
+  if (active?.action.multi) {
+    if(event.type==='pointerup')finish();
+    else discardStroke();
+  } else if (active?.id === event.pointerId) {
+    if (event.type === 'pointerup') finish(event);
+    else discardStroke();
+  }
+  if (pinch && pointers.size >= 2) pinch = twoFingers();
+  if (!pointers.size) pinch = drag = null;
+};
+stage.oncontextmenu = e => e.preventDefault();
+// Older iOS Safari may rubber-band the page despite overscroll-behavior.
+// Leave scrolling available inside the tool and layer lists and native dialogs.
+for (const surface of [stage, $('#home'), $('header')]) {
+  surface.addEventListener('touchmove', event => {
+    if (event.cancelable) event.preventDefault();
+  }, {passive:false});
+}
+stage.addEventListener('gesturestart', e=>e.preventDefault(),{passive:false});
+window.addEventListener('blur', cancelGesture);
+
+function pointAt(event, rect) {
+  return {
+    x: (event.clientX - rect.left) * canvas.width / rect.width,
+    y: (event.clientY - rect.top) * canvas.height / rect.height
+  };
+}
+
+function start(event) {
+  const point = pointAt(event, canvas.getBoundingClientRect());
+  const unit = Math.min(canvas.width, canvas.height) / 360;
+  let action;
+  if (settings.mode === 'eraser') {
+    if(!(line?currentLayer().items:edits).length)return;
+    action={kind:'erase',points:[point],size:Math.max(1,unit*settings.eraserSize)};
+  } else if (settings.mode === 'pen') {
+    action = {
+      kind:'pen', points:[point], color:settings[settings.style],
+      style:settings.style, size:settings.penSize === 1 ? 1 : Math.max(1,unit*settings.penSize)
+    };
+  } else {
+    const stamp = settings.stamp?.image;
+    if (!settings.stamp) return notify('画像を選ぶか、手描きでスタンプを作ってください。');
+    if (!stamp?.naturalWidth) return notify('スタンプを読み込んでいます。');
+    // Keep the decoded image in the action, even if its library entry is removed.
+    action = {kind:'stamp', ...point, stamp, size:unit*settings.stampSize};
+  }
+  if(action.kind==='pen')groupStroke(action,line?currentLayer().items.at(-1):edits.at(-1));
+  else batch++;
+  let from=edits.length;
+  if(!line){
+    if(action.kind==='pen')while(from && edits[from-1].batch===action.batch)from--;
+    if(from===edits.length){
+      const previous=beforeStroke.getContext('2d');
+      previous.clearRect(0,0,canvas.width,canvas.height);
+      if(action.kind==='erase')replay(edits,previous);
+      else previous.drawImage(canvas,0,0);
+    }
+  }
+  active={id:event.pointerId,action,from};
+  previewStroke();
+}
+
+function extend(event) {
+  const {action} = active;
+  const rect = canvas.getBoundingClientRect();
+  if(action.kind==='adjust'){
+    extendAdjustment(action,event);
+  } else if (action.kind === 'stamp') {
+    Object.assign(action, pointAt(event, rect));
+  } else {
+    const events = event.getCoalescedEvents?.() || [];
+    for (const sample of events.length ? events : [event]) {
+      const point = pointAt(sample, rect);
+      const last = action.points[action.points.length - 1];
+      if (point.x !== last.x || point.y !== last.y) action.points.push(point);
+    }
+  }
+}
+
+function previewStroke() {
+  frameId = 0;
+  if(active.action.kind==='adjust')return paintAdjustment(active.action);
+  if(active.action.kind==='erase'){
+    if(line){
+      const layer=currentLayer();
+      return composite(null,{...layer,items:erasedItems(layer.items,active.action)});
+    }
+    // Start with just the artwork so even translucent photos keep their alpha.
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(beforeStroke,0,0);
+    erasePath(ctx,active.action);
+    ctx.save();
+    ctx.globalCompositeOperation='destination-over';
+    drawBase(ctx);
+    ctx.restore();
+    return;
+  }
+  if (line) return composite(active.action);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(beforeStroke,0,0);
+  replay([...edits.slice(active.from),active.action],ctx);
+}
+
+function finish(event) {
+  if (!active) return;
+  cancelAnimationFrame(frameId);
+  frameId = 0;
+  if (event) extend(event);
+  const action = active.action;
+  if(action.kind==='adjust'){
+    active=null;
+    commitAdjustment(action);
+    return;
+  }
+  action.end=performance.now();
+  if(action.kind==='erase'){
+    active=null;
+    const source=line?currentLayer().items:edits;
+    const items=erasedItems(source,action);
+    if(items===source)return restore();
+    if(line)changeLayer({...currentLayer(),items});
+    else {photoEdit(0,items);restore()}
+    return;
+  }
+  if (action.kind === 'stamp' && (action.x<0 || action.y<0 || action.x>canvas.width || action.y>canvas.height)) {
+    discardStroke();
+    return;
+  }
+  if(action.kind==='stamp'){
+    picked={layerId:line?sheet.selected:null,first:line?currentLayer().items.length:edits.length,count:1};
+  }
+  if (line) {
+    const layer = currentLayer();
+    active=null;
+    action.format=sheet.format;
+    changeLayer({...layer,items:[...layer.items,action]});
+  } else {
+    previewStroke();
+    active=null;
+    photoEdit(edits.length,[action]);
+    updateButtons();
+    syncSelection();
+  }
+}
+
+function readURL(file) {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function decode(file) {
+  // Safari applies EXIF orientation on decode. FileReader also works in views
+  // which allow data URLs but disallow loading blob URLs.
+  const image = new Image();
+  image.src = await readURL(file);
+  await image.decode();
+  if (!image.naturalWidth || !image.naturalHeight) throw new Error('Empty image');
+  return image;
+}
+
+// Keep the original 12 MP iPhone pixels. Bound both area and individual
+// sides so larger images still fit Safari's canvas and memory limits.
+function importScale(w,h){
+  return Math.min(1,8192/Math.max(w,h),Math.sqrt(16000000/(w*h)));
+}
+// Use the same pixel budget for the photo, image layers and personal stamps.
+// Copy only decoded pixels, preserving transparency and dropping file metadata.
+function copyPhoto(image, target=document.createElement('canvas')) {
+  const w = image.naturalWidth || image.width, h = image.naturalHeight || image.height;
+  const k = importScale(w,h);
+  const width = Math.max(1,Math.round(w*k)), height = Math.max(1,Math.round(h*k));
+  target.width = width;
+  target.height = height;
+  const paint=target.getContext('2d');
+  paint.imageSmoothingQuality='high';
+  paint.drawImage(image,0,0,width,height);
+  return target;
+}
+
+function pngBlob(source) {
+  return new Promise((resolve,reject)=>source.toBlob(blob=>{
+    if (blob) resolve(blob);
+    else reject(new Error('Empty PNG'));
+  },'image/png'));
+}
+
+function assignPhoto(image) {
+  const {width,height}=copyPhoto(image,base);
+  beforeStroke.width = width;
+  beforeStroke.height = height;
+  picked=null;
+  photoSign.x=photoSign.y=1;
+  photoHistory.length=0;
+  edits.length = 0;
+  cursor = 0;
+  hasPhoto = ready = true;
+  restore();
+  fit();
+  if(width!==image.naturalWidth || height!==image.naturalHeight)
+    notify('大きな画像のため、'+width+' × '+height+' pxで編集します。');
+}
+
+async function addStickerImage(file) {
+  const header = new Uint8Array(await file.slice(0,8).arrayBuffer());
+  const isPNG = header.join(',') === '137,80,78,71,13,10,26,10';
+  const isJPEG = header[0] === 255 && header[1] === 216 && header[2] === 255;
+  if (!isPNG && !isJPEG) {
+    notify('JPEGまたはPNG形式の画像を選んでください。');
+    return;
+  }
+  // Scale from the source each time the layer is enlarged or repositioned.
+  // A decoded image can be evicted on iPad, unlike a retained canvas per layer.
+  let bitmap = await decode(file);
+  if (importScale(bitmap.naturalWidth,bitmap.naturalHeight)<1) {
+    const reduced=copyPhoto(bitmap);
+    try { bitmap=await decode(await pngBlob(reduced)); }
+    finally { reduced.width=reduced.height=0; }
+  }
+  const w = canvas.width, h = canvas.height;
+  const sw=bitmap.naturalWidth, sh=bitmap.naturalHeight;
+  let scale = Math.min((w-20)/sw,(h-20)/sh);
+  // Do not shrink an already padded, submission-sized PNG a second time.
+  if (isPNG && sw === w && sh === h) {
+    const preview=copyPhoto(bitmap);
+    const data=preview.getContext('2d').getImageData(0,0,w,h).data;
+    preview.width=preview.height=0;
+    let padded = true;
+    for (let i=0;i<w*h;i++) {
+      if (data[i*4+3] && (i%w<10 || i%w>=w-10 || i<10*w || i>=(h-10)*w)) {
+        padded = false;
+        break;
+      }
+    }
+    if (padded) scale = 1;
+  }
+  const width = Math.max(1, Math.round(sw*scale)), height = Math.max(1, Math.round(sh*scale));
+  picked=null;
+  pan=false;
+  layersOpen=true;
+  updateTools();
+  addLayer({kind:'image', type:isPNG ? 'PNG' : 'JPEG', bitmap, width, height, format:sheet.format});
+}
+
+let pendingFile;
+async function importImage(file) {
+  if (loading || !file) return;
+  cancelGesture();
+  loading = true;
+  updateButtons();
+  try {
+    if (line) await addStickerImage(file);
+    else assignPhoto(await decode(file));
+  } catch {
+    notify('画像を開けませんでした。別の画像を選んでください。');
+  } finally {
+    loading = false;
+    updateButtons();
+  }
+}
+function selected(file) {
+  if (!file || loading) return;
+  if (!line && cursor > 0) {
+    pendingFile = file;
+    $('#replace').showModal();
+  } else importImage(file);
+}
+$('#file').onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  selected(file);
+};
+$('#accept').onclick = () => {
+  $('#replace').close();
+  importImage(pendingFile);
+};
+$('#replace').onclose = () => pendingFile = null;
+$('#paste').onclick = () => {
+  $('#paste-status').textContent = '';
+  $('#paste-dialog').showModal();
+  $('#paste-zone').focus();
+};
+$('#paste-zone').onbeforeinput = e=>e.preventDefault();
+document.addEventListener('paste',e => {
+  if (document.querySelector("#library[open],#maker[open],#stamp-detail[open]") || editor.hidden || resetDialog.open || $('#replace').open || $('#export').open) return;
+  e.preventDefault();
+  const file = Array.from(e.clipboardData?.files || []).find(f=>f.type.startsWith('image/'));
+  if (!file) {
+    $('#paste-status').textContent = '画像をコピーしてから、もう一度お試しください。';
+    return;
+  }
+  $('#paste-dialog').close();
+  selected(file);
+});
+stage.ondragover = e => e.preventDefault();
+stage.ondrop = e => {
+  e.preventDefault();
+  selected(e.dataTransfer.files[0]);
+};
+const updateLog = $('#history');
+const latest = updateLog.querySelector('time');
+const updated = $('#updates time');
+updated.dateTime = latest.dateTime;
+updated.textContent = latest.dateTime.slice(5).replace('-', '/') + ' 更新';
+$('#updates').onclick = () => {
+  updateLog.showModal();
+  updateLog.querySelector('ol').scrollTop = 0;
+};
+document.querySelectorAll('.close').forEach(btn=>btn.onclick=()=>btn.closest('dialog').close());
+
+function openEditor(isLine) {
+  batch++;
+  picked=null;placeNext=false;
+  line = isLine;
+  layersOpen = pan = false;
+  settings.mode = 'pen';
+  $('#home').hidden = true;
+  editor.hidden = false;
+  editor.classList.toggle('line',line);
+  if (editor.classList.contains('folded')) $('#fold').click();
+  $('#line-controls').hidden = $('#safe-zone').hidden = !line;
+  $('#empty').hidden = true;
+  // The iOS photo picker may use a compatibility conversion for a list
+  // of specific image types. addStickerImage still checks the actual bytes.
+  $('#file').accept = 'image/*';
+  $('#upload-label').textContent = line ? '画像を追加' : '写真を選ぶ';
+  $('#file').setAttribute('aria-label',$('#upload-label').textContent);
+  $('#save-label').textContent = appleMobile ? '写真に保存' : line ? 'PNG保存' : '保存する';
+
+  canvas.setAttribute('aria-label',line ? '透過スタンプの編集' : '写真にらくがき');
+  ready = line || hasPhoto;
+  updateTools();
+  if (ready) restore();
+  else updateButtons();
+  fit();
+}
+$('#start-photo').onclick = () => {
+  openEditor(false);
+  // iOS requires the picker to open in the same gesture as the home card.
+  if (!hasPhoto) $('#file').click();
+};
+$('#start-line').onclick = () => openEditor(true);
+$('#back').onclick = () => {
+  cancelGesture();
+  editor.hidden = true;
+  $('#home').hidden = false;
+};
+
+// PNG pHYs chunk at 3,780 pixels/metre (96 dpi), with its precomputed CRC.
+// Browsers don't all emit a resolution chunk for canvas PNGs.
+async function withResolution(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const data = new DataView(bytes.buffer);
+  const phys = new Uint8Array([0,0,0,9,112,72,89,115,0,0,14,196,0,0,14,196,1,149,43,14,27]);
+  const parts = [bytes.subarray(0,33),phys];
+  for (let i=33; i<bytes.length;) {
+    const next = i + data.getUint32(i) + 12;
+    if (data.getUint32(i+4) !== 0x70485973) parts.push(bytes.subarray(i,next));
+    i = next;
+  }
+  return new Blob(parts,{type:'image/png'});
+}
+
+// Clear only the connected colour touched in the export preview. Compare
+// with the original seed, never the previous pixel (avoids gradient drift).
+function clearConnectedBackground({data, width, height}, x, y, tolerance = 36) {
+  x = Math.floor(x);
+  y = Math.floor(y);
+  if (!(x >= 0 && x < width && y >= 0 && y < height)) return 0;
+  const seed = 4 * (y * width + x);
+  if (!data[seed + 3]) return 0;
+  const r = data[seed], g = data[seed + 1], b = data[seed + 2];
+  const limit = Number.isFinite(tolerance) ? Math.max(0, tolerance) : 36;
+  const r0 = r - limit, r1 = r + limit, g0 = g - limit, g1 = g + limit, b0 = b - limit, b1 = b + limit;
+  function matches(i) {
+    const p = i * 4;
+    return data[p + 3] && data[p] >= r0 && data[p] <= r1 && data[p + 1] >= g0 &&
+      data[p + 1] <= g1 && data[p + 2] >= b0 && data[p + 2] <= b1;
+  }
+  // Mark each horizontal run immediately. Transparent pixels are barriers
+  // and double as visited flags. No recursion or full-size mask is needed.
+  let stack = new Uint32Array(1024), n = 0, count = 0;
+  function clearRun(i) {
+    const row = i - i % width;
+    let left = i, right = i;
+    while (left > row && matches(left - 1)) left--;
+    while (right + 1 < row + width && matches(right + 1)) right++;
+    data.fill(0, left * 4, (right + 1) * 4);
+    count += right - left + 1;
+    if (n === stack.length) {
+      const larger = new Uint32Array(n * 2);
+      larger.set(stack);
+      stack = larger;
+    }
+    stack[n++] = left;
+    stack[n++] = right;
+    return right;
+  }
+  clearRun(seed / 4);
+  while (n) {
+    const right = stack[--n], left = stack[--n];
+    for (let offset = -width; offset <= width; offset += width * 2) {
+      if (left + offset < 0 || right + offset >= width * height) continue;
+      for (let i = left + offset; i <= right + offset; i++) {
+        if (matches(i)) i = clearRun(i);
+      }
+    }
+  }
+  return count;
+}
+
+const dialog = $('#export');
+let result = $('#result');
+const download = $('#download');
+const openPNG = $('#open-png');
+const appleMobile=/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.maxTouchPoints>1 && /Mac/.test(navigator.platform));
+if(appleMobile){
+  dialog.classList.add('photos');
+  $('#other-uses').prepend($('#file-action'));
+  openPNG.textContent='長押しできないときは画像だけを開く';
+}
+let exportFile, exportURL, exportCopy;
+let busyExport=false, artOnly=false, picking=false;
+let outputScale=1, useFileSheet=false, backgroundPoints=[];
+const largeScale=8;
+
+// Safari's image menu acts on the image resource. Give it the original
+// PNG bytes and a .png name, scoped to this window, even while offline.
+const imageWorkerURL=new URL('./photo-worker.js',location.href).href;
+let localImage=null, workerReady;
+async function enablePhotoWorker(){
+  const sw=navigator.serviceWorker;
+  if(!sw||!window.isSecureContext)return false;
+  const ours=()=>sw.controller?.scriptURL===imageWorkerURL;
+  if(sw.controller&&!ours())return false;
+  const previous=await sw.getRegistration();
+  if(previous&&[previous.installing,previous.waiting,previous.active]
+    .some(worker=>worker&&worker.scriptURL!==imageWorkerURL))return false;
+  sw.addEventListener('message',event=>{
+    const port=event.ports[0];
+    if(!port||event.source?.scriptURL!==imageWorkerURL||event.data?.type!=='local-png')return;
+    port.postMessage(localImage&&event.data.path===localImage.path?localImage.file:null);
+    port.close();
+  });
+  const registration=await sw.register(imageWorkerURL,{scope:'./'});
+  if(!ours())await new Promise(resolve=>{
+    const finish=()=>{clearTimeout(timer);sw.removeEventListener('controllerchange',finish);resolve()};
+    const timer=setTimeout(finish,1500);
+    sw.addEventListener('controllerchange',finish);
+    registration.active?.postMessage('attach-photo-tab');
+  });
+  return ours();
+}
+function bounded(promise,ms){
+  let timer;
+  const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(false),ms)});
+  return Promise.race([promise,timeout]).finally(()=>clearTimeout(timer));
+}
+async function photoResource(file,blobURL){
+  const image=new Image();
+  image.id='result';
+  image.alt=appleMobile?'長押しして写真に保存するPNG':'保存するPNG';
+  image.onclick=result.onclick;
+  localImage=null;
+  if(appleMobile){
+    try{
+      if(await bounded(workerReady,1800)&&navigator.serviceWorker.controller?.scriptURL===imageWorkerURL){
+        const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+        const path=new URL('./__local-png/',location.href).pathname+id+'/'+file.name;
+        localImage={file,path};
+        image.src=path;
+        if(await bounded(image.decode().then(()=>true),2200))return image;
+      }
+    }catch{ /* In-app browsers may block service workers. */ }
+    localImage=null;
+    // The data URI embeds exactly the same encoded bytes. Avoid a large
+    // base64 allocation for full-resolution photographic exports.
+    if(file.size<=8*1024*1024){
+      try{
+        image.src=await readURL(file);
+        await image.decode();
+        return image;
+      }catch{ /* Fall through to a memory-backed file URL. */ }
+    }
+  }
+  image.src=blobURL;
+  await image.decode();
+  return image;
+}
+
+// iOS can fetch the file after the dialog closes. Do not revoke a URL
+// used for a download or a new tab while Safari is still opening it.
+let pendingURL;
+function retireURL(url){
+  if(!url)return;
+  if(url===pendingURL){
+    pendingURL=null;
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }else URL.revokeObjectURL(url);
+}
+function releaseExport(){
+  localImage=null;
+  retireURL(exportURL);
+  exportFile=exportURL=null;
+  if(exportCopy)exportCopy.width=exportCopy.height=0;
+  exportCopy=null;
+}
+
+// Compare actual decoded alpha values in short strips. A second full-size
+// photo canvas would put Safari close to its canvas memory limit.
+function inspectAlpha(image,reference){
+  const w=image.naturalWidth,h=image.naturalHeight;
+  if(!w||!h||w>8192||h>8192||w*h>16100000)throw Error('Image dimensions');
+  const sizeMatch=w===(reference.naturalWidth||reference.width) &&
+                  h===(reference.naturalHeight||reference.height);
+  const buffer=document.createElement('canvas');
+  buffer.width=w;
+  buffer.height=Math.min(h,128);
+  const c=buffer.getContext('2d',{willReadFrequently:true});
+  function rows(source,y,n){
+    c.clearRect(0,0,w,n);
+    c.drawImage(source,0,y,w,n,0,0,w,n);
+    return c.getImageData(0,0,w,n).data;
+  }
+  let match=sizeMatch, empty=0, partial=0, left=w, right=-1, top=h, bottom=-1;
+  try{
+    for(let y=0;y<h;y+=buffer.height){
+      const n=Math.min(buffer.height,h-y);
+      const data=rows(image,y,n);
+      const prior=match?rows(reference,y,n):null;
+      let i=3;
+      for(let row=y;row<y+n;row++){
+        let first=w,last=-1;
+        for(let x=0;x<w;x++,i+=4){
+          const alpha=data[i];
+          if(prior&&alpha!==prior[i])match=false;
+          if(!alpha){empty++;continue}
+          // WebKit can round opaque pixels to 254 when resizing a layer.
+          // Ignore that in the description only. The comparison above is exact.
+          if(alpha<254)partial++;
+          if(first===w)first=x;
+          last=x;
+        }
+        if(last>=0){
+          left=Math.min(left,first);right=Math.max(right,last);
+          top=Math.min(top,row);bottom=row;
+        }
+      }
+    }
+  }finally{buffer.width=buffer.height=0}
+  const pixels=w*h;
+  const kind=empty===pixels?'blank':!empty?(partial?'partial':'solid'):
+    !partial&&pixels-empty===(right-left+1)*(bottom-top+1)?'border':'clear';
+  return {kind,match};
+}
+const alphaText={
+  blank:'画像全体が透明です。背景の設定を確認してください。',
+  solid:'透明な部分はありません',
+  partial:'半透明の部分があります',
+  border:'外側の余白だけが透明です',
+  clear:'市松模様の部分は透明です'
+};
+let alphaKind;
+function pickBackground(on){
+  picking=on;
+  result.classList.toggle('picking',on);
+  pressed($('#cutout'),on);
+  $('#cutout').textContent=on?'色選びを終了':'タップした色を透明にする';
+  $('.guide').textContent=on
+    ? '上の画像で消したい色をタップ。つながった部分だけが透明になります。'
+    : alphaText[alphaKind];
+}
+function showSettings(open){
+  $('#save-main').hidden=open;
+  $('#save-settings').hidden=!open;
+  $('#export-title').textContent=open?'保存設定':appleMobile?'写真に保存':'PNGで保存';
+  if(appleMobile){
+    openPNG.hidden=open;
+    if(open)result.removeAttribute('aria-describedby');
+    else result.setAttribute('aria-describedby','photo-steps');
+  }
+  pickBackground(false);
+  if(dialog.open)$('#export-title').focus({preventScroll:true});
+  dialog.scrollTop=0;
+}
+$('#settings-button').onclick=()=>showSettings(true);
+$('#settings-done').onclick=()=>showSettings(false);
+function lockExport(locked){
+  busyExport=locked;
+  dialog.querySelectorAll('button').forEach(b=>b.disabled=locked);
+  for(const link of [download,openPNG])link.setAttribute('aria-disabled',String(locked));
+}
+openPNG.onclick=e=>{
+  if(busyExport || !exportURL)return e.preventDefault();
+  pendingURL=exportURL;
+};
+download.onclick=async e=>{
+  if(busyExport || !exportURL)return e.preventDefault();
+  pendingURL=exportURL;
+  if(!useFileSheet)return;
+  e.preventDefault();
+  try { await navigator.share({files:[exportFile]}); }
+  catch(error){
+    if(error.name==='AbortError')return;
+    showSettings(false);
+    openPNG.hidden=false;
+    $('.file-help').textContent='画像を開いて保存してください。';
+    openPNG.scrollIntoView({block:'nearest'});
+  }
+};
+const copyPNG=$('#copy-png'), copyStatus=$('#copy-status');
+copyPNG.hidden=!(navigator.clipboard?.write && window.ClipboardItem &&
+  (!ClipboardItem.supports || ClipboardItem.supports('image/png')));
+copyPNG.onclick=async()=>{
+  const file=exportFile;
+  if(!file||busyExport)return;
+  try{
+    await navigator.clipboard.write([new ClipboardItem({'image/png':file})]);
+    if(file===exportFile)copyStatus.textContent='PNGをコピーしました。貼り付け先によっては透過や画質が変わります。';
+  }catch{
+    if(file===exportFile)copyStatus.textContent='コピーできませんでした。ファイルに保存してください。';
+  }
+};
+dialog.oncancel=e=>{if(busyExport)e.preventDefault()};
+
+// One lossless file is used for the preview, file download and native share.
+async function encodeExport(source){
+  let blob=await pngBlob(source);
+  if(line)blob=await withResolution(blob);
+  const name=line?{sticker:'01',main:'main',tab:'tab'}[sheet.format]+(outputScale>1?'-large':'')+'.png':'kumapuri.png';
+  const file=new File([blob],name,{type:'image/png'});
+  // Verify the PNG *after* encoding it. LINE's mandatory padding alone
+  // does not imply the imported artwork itself has a clear background.
+  const url=URL.createObjectURL(file);
+  const previousImage=localImage;
+  let encoded;
+  try{
+    encoded=await photoResource(file,url);
+    const inspection=inspectAlpha(encoded,source);
+    if(!inspection.match)throw Error('PNG alpha mismatch');
+    alphaKind=inspection.kind;
+  }catch(error){
+    localImage=previousImage;
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+  const oldURL=exportURL;
+  exportURL=url;
+  exportFile=file;
+  // Display the very IMG whose decoded alpha we just checked. Do not make
+  // another request or draw the preview's checkerboard into a canvas.
+  result.replaceWith(encoded);
+  result=encoded;
+  download.href=openPNG.href=exportURL;
+  download.download=name;
+  retireURL(oldURL);
+  $('#details').textContent=(line?(outputScale===1?'LINE申請用':'高画質')+' ・ ':'')+
+    source.width+' × '+source.height+' px'+
+    (line&&outputScale===1?' ・ '+Math.ceil(file.size/1024)+' KB':'');
+  $('#alpha-label').textContent=alphaText[alphaKind];
+  $('#alpha-label').dataset.kind=alphaKind;
+  openPNG.hidden=!appleMobile;
+  copyStatus.textContent='';
+  $('#photo-steps').hidden=!appleMobile;
+  $('#other-uses').hidden=!appleMobile&&copyPNG.hidden;
+  try { useFileSheet=!!(appleMobile && navigator.share && navigator.canShare?.({files:[file]})); }
+  catch { useFileSheet=false; }
+  $('#download span').textContent=useFileSheet?'PNGをファイルに保存':'PNGをダウンロード';
+  $('.file-help').textContent=useFileSheet
+    ? '次の画面で「ファイルに保存」を選択'
+    : appleMobile?'保存先は「ファイル」アプリのダウンロードです。':'';
+  $('#restore-bg').hidden=!backgroundPoints.length&&!artOnly;
+  pressed($('#art-only'),artOnly);
+  pressed($('#line-size'),outputScale===1);
+  pressed($('#large-size'),outputScale>1);
+  $('#quality-note').hidden=outputScale===1;
+  pickBackground(picking);
+}
+
+$('#save').onclick = async () => {
+  endSliding();
+  finish();
+  if(line && !ctx.getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3 && v)){
+    notify('画像を追加するか、表示中のレイヤーに描いてください。');
+    return;
+  }
+  loading=true;
+  updateButtons();
+  try {
+    if(appleMobile)workerReady??=enablePhotoWorker().catch(()=>false);
+    artOnly=picking=false;
+    outputScale=1;
+    backgroundPoints=[];
+    $('#output-size').hidden=!line;
+    $('#line-size small').textContent=canvas.width+' × '+canvas.height+' px';
+    $('#large-size small').textContent=canvas.width*largeScale+' × '+canvas.height*largeScale+' px';
+    $('#art-only').hidden=line||!edits.length;
+    await encodeExport(canvas);
+    showSettings(false);
+    dialog.showModal();
+    dialog.scrollTop=0;
+  } catch { releaseExport();notify('保存用の画像を作れませんでした。'); }
+  finally { loading=false;updateButtons(); }
+};
+
+// Render large LINE PNGs from stroke paths and imported sources. The visible
+// document, its undo history and its checkerboard are never part of this buffer.
+function renderExport(){
+  if(exportCopy)exportCopy.width=exportCopy.height=0;
+  exportCopy=null;
+  if(outputScale===1&&!artOnly&&!backgroundPoints.length)return canvas;
+  exportCopy=document.createElement('canvas');
+  const width=exportCopy.width=canvas.width*outputScale;
+  const height=exportCopy.height=canvas.height*outputScale;
+  const c=exportCopy.getContext('2d');
+  if(outputScale>1){
+    c.save();
+    c.scale(outputScale,outputScale);
+    c.beginPath();
+    c.rect(10,10,canvas.width-20,canvas.height-20);
+    c.clip();
+    for(const layer of sheet.layers)if(layer.visible)renderLayer(layer,null,c,true);
+    c.restore();
+  }else if(artOnly)replay(edits,c);
+  else c.drawImage(canvas,0,0);
+  if(backgroundPoints.length){
+    const data=c.getImageData(0,0,width,height);
+    for(const p of backgroundPoints)clearConnectedBackground(data,p.x*outputScale,p.y*outputScale);
+    c.putImageData(data,0,0);
+  }
+  return exportCopy;
+}
+
+async function changeOutput(mode,point){
+  if(busyExport)return;
+  const prior={outputScale,backgroundPoints,artOnly};
+  lockExport(true);
+  try{
+    if(mode==='reset'||(mode==='art'&&artOnly)){
+      backgroundPoints=[];
+      picking=artOnly=false;
+    }else if(mode==='art'){
+      artOnly=true;
+      backgroundPoints=[];
+      picking=false;
+    }else if(mode==='cut'){
+      const c=(exportCopy||canvas).getContext('2d');
+      if(!c.getImageData(Math.floor(point.x*outputScale),Math.floor(point.y*outputScale),1,1).data[3]){
+        $('.guide').textContent='ここはすでに透明です。消したい色をタップしてください。';
+        return;
+      }
+      backgroundPoints=[...backgroundPoints,point];
+    }else outputScale=mode==='large'?largeScale:1;
+    await encodeExport(renderExport());
+  }catch{
+    ({outputScale,backgroundPoints,artOnly}=prior);
+    $('.guide').textContent='画像を作れませんでした。変更前のPNGを表示しています。';
+  }finally{lockExport(false)}
+}
+$('#line-size').onclick=()=>changeOutput('line');
+$('#large-size').onclick=()=>changeOutput('large');
+$('#cutout').onclick=()=>pickBackground(!picking);
+$('#art-only').onclick=()=>changeOutput('art');
+$('#restore-bg').onclick=()=>changeOutput('reset');
+result.onclick=e=>{
+  if(picking)changeOutput('cut',pointAt(e,result.getBoundingClientRect()));
+};
+dialog.onclose = () => {
+  result.removeAttribute('src');
+  download.removeAttribute('href');
+  openPNG.removeAttribute('href');
+  releaseExport();
+};

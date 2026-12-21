@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="400" viewBox="0 0 100 100" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <defs><path id="ink" d="M40 20Q41 13 42 20C45 47 54 48 66 51Q69 52 65 53C46 58 43 61 39 86Q38 90 37 86C34 63 30 59 13 55Q9 54 13 53C29 49 35 45 40 20ZM74 12Q76 24 87 26Q77 28 74 39Q72 28 62 27Q72 23 74 12ZM79 67Q80 75 87 76Q80 77 78 85Q77 78 71 76Q77 75 79 67Z"/></defs>
+  <use xlink:href="#ink" stroke="#ffcc05" stroke-width="17.60" opacity="0.03"/>
+  <use xlink:href="#ink" stroke="#ffcc05" stroke-width="16.00" opacity="0.04"/>
+  <use xlink:href="#ink" stroke="#ffcc05" stroke-width="14.40" opacity="0.055"/>
+  <use xlink:href="#ink" stroke="#ffcc05" stroke-width="12.80" opacity="0.08"/>
+  <use xlink:href="#ink" stroke="#ffab00" stroke-width="11.20" opacity="0.12"/>
+  <use xlink:href="#ink" stroke="#ffab00" stroke-width="9.60" opacity="0.18"/>
+  <use xlink:href="#ink" stroke="#ffab00" stroke-width="8.80" opacity="0.24"/>
+  <use xlink:href="#ink" stroke="#ffab00" stroke-width="8.00" opacity="0.35"/>
+  <use xlink:href="#ink" stroke="#ffab00" stroke-width="7.28" opacity="0.89"/>
+  <use xlink:href="#ink" stroke="#ffcc05" stroke-width="6.00" opacity="1"/>
+  <use xlink:href="#ink" stroke="#fff976" stroke-width="4.24" opacity="1"/>
+  <use xlink:href="#ink" stroke="white" stroke-width="2.48" opacity="1"/>
+</svg>

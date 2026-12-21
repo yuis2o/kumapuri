@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="540" height="132" viewBox="0 0 270 66">
+ <defs>
+  <path id="letters" d="M11 12 10 44M28 23 12 34M19 29l10 15
+    M44 22v13c0 14 19 12 19-1V22v22
+    M79 44V22v10c0-13 17-15 17-1v13-12c0-14 17-14 17-2v14
+    M149 23v21-11c0-15-21-15-21 0s21 15 21 0
+    M165 23v32-22c0-15 21-15 21 0s-21 15-21 0
+    M201 22v13c0 14 19 12 19-1V22v22
+    M236 44V23v12q0-12 11-12M262 44V26"/>
+ </defs>
+ <g transform="translate(0 1) skewX(-3)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <use xlink:href="#letters" stroke="#e23379" stroke-width="12.5" y="2.2"/>
+  <use xlink:href="#letters" stroke="#ff579c" stroke-width="11.8"/>
+ </g>
+ <circle cx="261" cy="12" r="6.7" fill="#ffb225"/>
+ <circle cx="261" cy="10.4" r="6.4" fill="#ffda46"/>
+</svg>

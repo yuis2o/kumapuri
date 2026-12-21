@@ -1,0 +1,30 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="360" height="280" viewBox="0 0 180 140">
+ <defs>
+  <linearGradient id="body" x2="0" y2="1"><stop stop-color="#ffb7d9"/><stop offset=".5" stop-color="#ff8bbf"/><stop offset="1" stop-color="#fc62a4"/></linearGradient>
+  <linearGradient id="metal" x2=".4" y2=".86"><stop stop-color="white"/><stop offset=".65" stop-color="#ffeff6"/><stop offset="1" stop-color="#ffbbd9"/></linearGradient>
+  <radialGradient id="lens" cx=".65" cy=".93" r=".95"><stop stop-color="#87f3ff"/><stop offset=".36" stop-color="#50bffc"/><stop offset=".75" stop-color="#9870ed"/><stop offset="1" stop-color="#5f428f"/></radialGradient>
+  <path id="outline" d="M10 48Q10 29 29 29V23Q29 18 34 18H47Q52 18 52 23V29H63L69 16Q71 11 77 11H109Q116 11 119 18L123 29H151Q170 29 170 48V106Q170 126 151 126H29Q10 126 10 106Z"/>
+ </defs>
+ <g stroke-linejoin="round" stroke-linecap="round">
+  <use xlink:href="#outline" fill="white" stroke="white" stroke-width="16"/>
+  <use xlink:href="#outline" fill="#ef4c91" stroke="#db347e" stroke-width="4"/>
+  <rect x="29" y="18" width="23" height="16" rx="5" fill="#ffe855" stroke="#e23e7b" stroke-width="3"/>
+  <path d="M61 33L69 16Q71 11 77 11H109Q116 11 119 18L125 33" fill="#ff7db6" stroke="#e23e7b" stroke-width="3"/>
+  <rect x="77" y="17" width="32" height="12" rx="4" fill="#fff9b8" stroke="#e23e7b" stroke-width="2"/>
+  <rect x="10" y="29" width="160" height="93" rx="19" fill="url(#body)" stroke="#e23e7b" stroke-width="3"/>
+  <path d="M17 50Q17 36 31 36H66M136 36H150" fill="none" stroke="white" stroke-width="5" opacity=".8"/>
+  <path d="M12 69H168" stroke="#fff494" stroke-width="7"/>
+  <path d="M12 76H168" stroke="#90ffd5" stroke-width="7"/>
+  <path d="M12 83H168" stroke="#71d6ff" stroke-width="7"/>
+  <circle cx="145" cy="50" r="8" stroke="#ef4c91" stroke-width="3" fill="#fffaf6"/>
+  <circle cx="145" cy="50" r="4" fill="#97daff"/>
+  <path d="M33 61C10 48 29 40 33 50C38 40 55 49 33 61" fill="#ff4082" stroke="white" stroke-width="2"/>
+  <circle cx="92" cy="80" r="44" fill="#cc276f" opacity=".55"/>
+  <circle cx="92" cy="76" r="44" fill="url(#metal)" stroke="#e84488" stroke-width="3"/>
+  <circle cx="92" cy="76" r="35" fill="#ff93c2" stroke="#f65a9d" stroke-width="2"/>
+  <circle cx="92" cy="76" r="30" fill="url(#lens)" stroke="#693b7d" stroke-width="3"/>
+  <path d="M92 92Q67 74 79 67Q85 64 92 71Q103 60 109 71Q113 78 92 92" fill="#ffe8fa"/>
+  <path d="M70 69Q73 58 86 55M108 91L111 87" stroke="white" stroke-width="5" fill="none"/>
+  <path d="M34 85Q34 100 48 102Q35 102 34 118Q33 102 20 102Q33 100 34 85M148 82Q150 91 158 92Q149 93 148 103Q147 93 138 92Q147 91 148 82" fill="#fff"/>
+ </g>
+</svg>
