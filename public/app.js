@@ -107,6 +107,9 @@ function updateButtons() {
               first.visible && first.items.length===0;
   $('#reset').disabled = !ready || loading || (line ? blank : !edits.length);
   $('#save').disabled = !ready || loading;
+  $('#photo-options').hidden=line||!ready;
+  $('#photo-options').disabled=loading;
+  $('#choose').hidden=!line&&ready;
   $('#file').disabled = $('#back').disabled = $('#paste').disabled = $('#format').disabled = loading;
   $('.loading').hidden = !loading;
   editor.classList.toggle('needs-photo', !ready);
@@ -481,13 +484,130 @@ function sizeCanvas(w,h) {
   fit();
 }
 
+// Four transparent strips around the bitmap. Input stays in the original
+// image coordinates, including negative positions to its left and above.
+// Allocate only the sides actually touched by the pen or a stamp.
+class DrawingMargin {
+  constructor(surface){
+    this.surface=surface;
+    this.sides=[];
+    this.pad=0;
+  }
+  configure(enabled){
+    const {width:w,height:h,parentElement:frame}=this.surface;
+    const n=enabled?Math.max(1,Math.round(Math.min(w,h)*.2)):0;
+    if(this.pad===n && this.w===w && this.h===h)return;
+    for(const {tile} of this.sides){
+      if(tile){tile.remove();tile.width=tile.height=0}
+    }
+    this.w=w; this.h=h; this.pad=n;
+    this.sides=[];
+    frame.classList.toggle('with-margin',!!n);
+    if(!n)return;
+    frame.style.setProperty('--mx',100*n/w+'%');
+    frame.style.setProperty('--my',100*n/h+'%');
+    this.sides=[[-n,-n,w+2*n,n],[-n,h,w+2*n,n],[-n,0,n,h],[w,0,n,h]]
+      .map(([x,y,width,height])=>({x,y,width,height}));
+  }
+  contains(point){
+    return point.x>=-this.pad && point.y>=-this.pad &&
+      point.x<=this.w+this.pad && point.y<=this.h+this.pad;
+  }
+  paint(items){
+    if(!this.pad)return;
+    const bounds=items.map(item=>itemBounds(item,coordinates(item),true));
+    for(const side of this.sides){
+      const {x,y,width,height}=side;
+      const needed=bounds.some(b=>b.left<x+width && b.right>x && b.top<y+height && b.bottom>y);
+      if(!needed&&!side.tile)continue;
+      if(!side.tile){
+        const tile=side.tile=document.createElement('canvas');
+        tile.className='draw-margin';
+        tile.setAttribute('aria-hidden','true');
+        tile.width=width;tile.height=height;
+        Object.assign(tile.style,{left:x/this.w*100+'%',top:y/this.h*100+'%',
+          width:width/this.w*100+'%',height:height/this.h*100+'%'});
+        this.surface.parentElement.append(tile);
+      }
+      const paint=side.tile.getContext('2d');
+      paint.clearRect(0,0,width,height);
+      if(!needed)continue;
+      paint.save();
+      paint.translate(-x,-y);
+      replay(items,paint);
+      paint.restore();
+    }
+  }
+  // Preserve all original pixels, including transparent ones. Only trim the
+  // additional space, using actual alpha so erasing removes the margin too.
+  expand(source,bg=null){
+    let left=0,top=0,right=this.w,bottom=this.h;
+    if(bg){
+      left=top=-this.pad;
+      right+=this.pad;bottom+=this.pad;
+    }
+    for(const {tile,x,y,width,height} of bg?[]:this.sides){
+      if(!tile)continue;
+      const paint=tile.getContext('2d');
+      for(let row=0;row<height;row+=128){
+        const rows=Math.min(height-row,128);
+        const a=paint.getImageData(0,row,width,rows).data;
+        for(let j=0,i=3;j<rows;j++){
+          let first=width,last=-1;
+          for(let k=0;k<width;k++,i+=4)if(a[i]){if(first===width)first=k;last=k}
+          if(last<0)continue;
+          left=Math.min(left,x+first); right=Math.max(right,x+last+1);
+          top=Math.min(top,y+row+j); bottom=Math.max(bottom,y+row+j+1);
+        }
+      }
+    }
+    if(!bg&&!left&&!top&&right===this.w&&bottom===this.h)return source;
+    const result=document.createElement('canvas');
+    const w=right-left,h=bottom-top,k=importScale(w,h);
+    result.width=Math.max(1,Math.round(w*k));result.height=Math.max(1,Math.round(h*k));
+    const paint=result.getContext('2d');
+    if(bg)paintBackground(paint,bg);
+    // Snap neighbouring boundaries to the same output pixel, even when a
+    // large photo needs scaling to fit Safari's canvas limit.
+    const px=x=>Math.round((x-left)*result.width/w), py=y=>Math.round((y-top)*result.height/h);
+    const paste=(image,x,y)=>paint.drawImage(image,px(x),py(y),px(x+image.width)-px(x),py(y+image.height)-py(y));
+    paste(source,0,0);
+    for(const {tile,x,y} of this.sides)if(tile)paste(tile,x,y);
+    return result;
+  }
+}
+const photoEdges=new DrawingMargin(canvas);
+let outside=false;
+function syncMargins(){
+  photoEdges.configure(!line && outside);
+  pressed($('#photo-inside'),!outside);
+  pressed($('#photo-edges'),outside);
+  $('#photo-range').hidden=line;
+  syncBackground();
+}
+function chooseMargins(enabled){
+  if(line||loading||enabled===outside)return;
+  cancelGesture();
+  batch++;
+  outside=enabled;
+  picked=null;
+  restore();
+  fit();
+  notify(enabled?'点線の内側まで描けます':'写真の枠内だけを表示・保存します');
+}
+$('#photo-inside').onclick=()=>chooseMargins(false);
+$('#photo-edges').onclick=()=>chooseMargins(true);
+
 function restore() {
   if (line) {
+    syncMargins();
     sizeCanvas(...formats[sheet.format]);
     composite();
     updateLayers();
   } else {
     sizeCanvas(base.width, base.height);
+    syncMargins();
+    photoEdges.paint(edits);
     ctx.clearRect(0,0,canvas.width,canvas.height);
     drawBase(ctx);
     replay(edits,ctx);
@@ -507,12 +627,16 @@ function travel(step) {
     const entry=photoHistory[step>0?cursor:cursor-1];
     if(!entry)return;
     const {at,removed,added}=entry;
-    if(entry.flip)photoSign[entry.flip]*=-1;
+    if(entry.backdrop){
+      const state=step>0?entry.backdrop.after:entry.backdrop.before;
+      background=state.background;outside=state.outside;
+    }else if(entry.flip)photoSign[entry.flip]*=-1;
     else if(step>0)edits.splice(at,removed.length,...added);
     else edits.splice(at,added.length,...removed);
     cursor+=step;
   }
   restore();
+  if(!line)layout();
 }
 $('#undo').onclick = () => travel(-1);
 $('#redo').onclick = () => travel(1);
@@ -552,7 +676,8 @@ const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
 function layout() {
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
-  const scale = Math.min(w / canvas.width, h / canvas.height) * view.zoom;
+  const border = 2 * photoEdges.pad;
+  const scale = Math.min(w / (canvas.width+border), h / (canvas.height+border)) * view.zoom;
   const width = canvas.width * scale, height = canvas.height * scale;
   if (view.width) {
     view.x *= width / view.width;
@@ -629,9 +754,8 @@ $('#fold').onclick = () => {
 
 // A Pencil tap with slight tip movement can end without a Safari click.
 // Handle pen releases directly. Keep real finger, mouse and keyboard clicks.
-const viewControls = $('.view-controls');
 let penButtonDown = null, penRelease = null;
-viewControls.addEventListener('pointerdown', e => {
+for(const controls of [$('.view-controls'),$('#maker')])controls.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'pen' || e.button !== 0) return;
   const button = e.target.closest('button:enabled');
   if (!button) return;
@@ -707,7 +831,8 @@ stage.onpointerdown = event => {
     beginAdjustment(event,currentTarget(),true);
     return;
   }
-  if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)return;
+  const pt=pointAt(event,rect);
+  if(line ? pt.x<0||pt.x>canvas.width||pt.y<0||pt.y>canvas.height : !photoEdges.contains(pt))return;
   if(layersOpen || settings.mode==='select' || settings.mode==='stamp'){
     if(pickAt(event,pointAt(event,rect)))return;
   }
@@ -817,6 +942,7 @@ function extend(event) {
 function previewStroke() {
   frameId = 0;
   if(active.action.kind==='adjust')return paintAdjustment(active.action);
+  if(!line && outside)photoEdges.paint([...edits,active.action]);
   if(active.action.kind==='erase'){
     if(line){
       const layer=currentLayer();
@@ -859,7 +985,7 @@ function finish(event) {
     else {photoEdit(0,items);restore()}
     return;
   }
-  if (action.kind === 'stamp' && (action.x<0 || action.y<0 || action.x>canvas.width || action.y>canvas.height)) {
+  if (action.kind==='stamp' && (line ? action.x<0 || action.y<0 || action.x>canvas.width || action.y>canvas.height : !photoEdges.contains(action))) {
     discardStroke();
     return;
   }
@@ -927,6 +1053,8 @@ function pngBlob(source) {
 
 function assignPhoto(image) {
   const {width,height}=copyPhoto(image,base);
+  outside=false;
+  background=null;
   beforeStroke.width = width;
   beforeStroke.height = height;
   picked=null;
@@ -982,6 +1110,99 @@ async function addStickerImage(file) {
   addLayer({kind:'image', type:isPNG ? 'PNG' : 'JPEG', bitmap, width, height, format:sheet.format});
 }
 
+// Backgrounds stay below both the original and any additions. None of the
+// image inputs in this menu register a personal stamp or upload a photo.
+const photoMenu=$('#photo-menu'), backing=$('#backing');
+let background=null;
+function syncBackground(){
+  backing.hidden=line||!background;
+  if(backing.hidden){backing.replaceChildren();return}
+  if(background.image){
+    if(backing.firstChild!==background.image)backing.replaceChildren(background.image);
+    backing.style.backgroundColor='';
+  }else{
+    backing.replaceChildren();
+    backing.style.backgroundColor=background.color;
+  }
+}
+function paintBackground(c,bg){
+  const w=c.canvas.width,h=c.canvas.height;
+  if(bg.color){
+    c.fillStyle=bg.color;
+    c.fillRect(0,0,w,h);
+  }else{
+    const im=bg.image;
+    const k=Math.max(w/im.naturalWidth,h/im.naturalHeight);
+    const a=im.naturalWidth*k,b=im.naturalHeight*k;
+    c.imageSmoothingQuality='high';
+    c.drawImage(im,(w-a)/2,(h-b)/2,a,b);
+  }
+}
+function setBackground(next){
+  photoMenu.close();
+  if(!background&&!next)return;
+  batch++;
+  // Make the background visible even behind an opaque JPEG.
+  const before={background,outside},after={background:next,outside:next?true:outside};
+  photoHistory.length=cursor;
+  photoHistory.push({backdrop:{before,after}});
+  cursor++;
+  background=after.background;
+  outside=after.outside;
+  picked=null;
+  restore();fit();
+}
+$('#photo-options').onclick=()=>{
+  cancelGesture();
+  $('#bg-clear').disabled=!background;
+  for(const b of $('#bg-swatches').children)pressed(b,b.value===background?.color);
+  photoMenu.showModal();
+};
+for(const [name,color] of [['白','#ffffff'],['黒','#23212e'],['ピンク','#ffb9d8'],['水色','#abeaff'],['ラベンダー','#d8caff'],['ミント','#b5f6df'],['黄','#fff1a6']]){
+  const button=document.createElement('button');
+  button.style.backgroundColor=button.value=color;
+  button.setAttribute('aria-label',name);
+  button.onclick=()=>setBackground({color});
+  $('#bg-swatches').append(button);
+}
+$('#bg-color').onchange=e=>setBackground({color:e.target.value});
+$('#bg-clear').onclick=()=>setBackground(null);
+$('#swap-photo').onchange=e=>{
+  const f=e.target.files[0];e.target.value='';
+  if(f){photoMenu.close();selected(f)}
+};
+async function addPhotoFile(e){
+  const f=e.target.files[0];e.target.value='';
+  if(!f||loading)return;
+  photoMenu.close();
+  loading=true;updateButtons();
+  try{
+    let image=await decode(f);
+    if(importScale(image.naturalWidth,image.naturalHeight)<1){
+      const smaller=copyPhoto(image);
+      try{image=await decode(await pngBlob(smaller))}
+      finally{smaller.width=smaller.height=0}
+    }
+    image.alt='';image.draggable=false;
+    if(e.target.id==='bg-image'){
+      setBackground({image});
+      return;
+    }
+    const w=canvas.width,h=canvas.height;
+    const scale=.58*Math.min(w/image.naturalWidth,h/image.naturalHeight);
+    const item={kind:'stamp',photo:true,stamp:image,x:w/2,y:h/2,
+      size:Math.max(image.naturalWidth,image.naturalHeight)*scale};
+    batch++;
+    picked={layerId:null,first:edits.length,count:1};
+    photoEdit(edits.length,[item],0);
+    pan=layersOpen=placeNext=false;
+    settings.mode='select';
+    restore();fit();updateTools();
+  }catch{notify('画像を開けませんでした。別の画像を選んでください。')}
+  finally{loading=false;updateButtons()}
+}
+$('#add-photo').onchange=$('#bg-image').onchange=addPhotoFile;
+
 let pendingFile;
 async function importImage(file) {
   if (loading || !file) return;
@@ -1022,7 +1243,7 @@ $('#paste').onclick = () => {
 };
 $('#paste-zone').onbeforeinput = e=>e.preventDefault();
 document.addEventListener('paste',e => {
-  if (document.querySelector("#library[open],#maker[open],#stamp-detail[open]") || editor.hidden || resetDialog.open || $('#replace').open || $('#export').open) return;
+  if (document.querySelector("#library[open],#maker[open],#stamp-detail[open],#photo-menu[open]") || editor.hidden || resetDialog.open || $('#replace').open || $('#export').open) return;
   e.preventDefault();
   const file = Array.from(e.clipboardData?.files || []).find(f=>f.type.startsWith('image/'));
   if (!file) {
@@ -1436,7 +1657,7 @@ $('#save').onclick = async () => {
     $('#line-size small').textContent=canvas.width+' × '+canvas.height+' px';
     $('#large-size small').textContent=canvas.width*largeScale+' × '+canvas.height*largeScale+' px';
     $('#art-only').hidden=line||!edits.length;
-    await encodeExport(canvas);
+    await encodeExport(renderExport());
     showSettings(false);
     dialog.showModal();
     dialog.scrollTop=0;
@@ -1449,11 +1670,16 @@ $('#save').onclick = async () => {
 function renderExport(){
   if(exportCopy)exportCopy.width=exportCopy.height=0;
   exportCopy=null;
-  if(outputScale===1&&!artOnly&&!backgroundPoints.length)return canvas;
+  if(outputScale===1&&!artOnly&&!backgroundPoints.length){
+    if(line || (!outside&&!background))return canvas;
+    const result=photoEdges.expand(canvas,background);
+    if(result!==canvas)exportCopy=result;
+    return result;
+  }
   exportCopy=document.createElement('canvas');
-  const width=exportCopy.width=canvas.width*outputScale;
-  const height=exportCopy.height=canvas.height*outputScale;
-  const c=exportCopy.getContext('2d');
+  let width=exportCopy.width=canvas.width*outputScale;
+  let height=exportCopy.height=canvas.height*outputScale;
+  let c=exportCopy.getContext('2d');
   if(outputScale>1){
     c.save();
     c.scale(outputScale,outputScale);
@@ -1464,6 +1690,15 @@ function renderExport(){
     c.restore();
   }else if(artOnly)replay(edits,c);
   else c.drawImage(canvas,0,0);
+  if(!line && (outside||background)){
+    const expanded=photoEdges.expand(exportCopy,artOnly?null:background);
+    if(expanded!==exportCopy){
+      exportCopy.width=exportCopy.height=0;
+      exportCopy=expanded;
+      width=expanded.width;height=expanded.height;
+      c=expanded.getContext('2d');
+    }
+  }
   if(backgroundPoints.length){
     const data=c.getImageData(0,0,width,height);
     for(const p of backgroundPoints)clearConnectedBackground(data,p.x*outputScale,p.y*outputScale);
@@ -1504,7 +1739,10 @@ $('#cutout').onclick=()=>pickBackground(!picking);
 $('#art-only').onclick=()=>changeOutput('art');
 $('#restore-bg').onclick=()=>changeOutput('reset');
 result.onclick=e=>{
-  if(picking)changeOutput('cut',pointAt(e,result.getBoundingClientRect()));
+  if(!picking)return;
+  const rect=result.getBoundingClientRect();
+  changeOutput('cut',{x:(e.clientX-rect.left)*result.naturalWidth/rect.width/outputScale,
+    y:(e.clientY-rect.top)*result.naturalHeight/rect.height/outputScale});
 };
 dialog.onclose = () => {
   result.removeAttribute('src');

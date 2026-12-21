@@ -12,11 +12,11 @@
   <link rel="icon" type="image/png" sizes="64x64" href="/assets/kumapuri-tiara-64.png">
   <link rel="manifest" href="/kumapuri.webmanifest?v=11">
   <link rel="preload" as="image" href="assets/camera.svg">
-  <link rel="stylesheet" href="style.css?v=19">
-  <script defer src="brushes.js?v=19"></script>
-  <script defer src="adjust.js?v=19"></script>
-  <script defer src="app.js?v=19"></script>
-  <script defer src="library.js?v=19"></script>
+  <link rel="stylesheet" href="style.css?v=20">
+  <script defer src="brushes.js?v=20"></script>
+  <script defer src="adjust.js?v=20"></script>
+  <script defer src="app.js?v=20"></script>
+  <script defer src="library.js?v=20"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -99,6 +99,11 @@
     </div>
     <ol tabindex="0" aria-label="新しい順">
       <!-- Newest first. Dates are Japan local dates. -->
+      <li>
+        <time datetime="2026-12-22">2026年12月22日</time><span>Ver. 20</span>
+        <h3>写真に描いてスタンプを作ろう</h3>
+        <p>スタンプ作成が全画面に。JPEGやPNG、マイスタンプにペンで描き足せます。2本指で拡大・移動して、細かいところも描けます。写真にらくがきでは「枠外も」を選ぶと、はみ出した線まで保存できます。「写真・背景」で写真を重ねたり、背景に色や画像を敷いたりできます。</p>
+      </li>
       <li>
         <time datetime="2026-12-21">2026年12月21日</time><span>Ver. 19</span>
         <h3>保存画面をシンプルに</h3>
@@ -212,6 +217,7 @@
           <label class="pill secondary" id="choose"><svg><use href="#image-icon"/></svg><span id="upload-label">写真を選ぶ</span>
             <input id="file" type="file" accept="image/*" aria-label="写真を選ぶ">
           </label>
+          <button id="photo-options" class="pill secondary" aria-haspopup="dialog" hidden><svg><use href="#image-icon"/></svg>写真・背景</button>
           <button id="paste" aria-label="貼り付け" title="貼り付け"><svg><use href="#paste-icon"/></svg><span>貼り付け</span></button>
           <button class="pill primary" id="save" disabled><svg><use href="#save-icon"/></svg><span id="save-label">保存する</span></button>
         </div>
@@ -220,6 +226,7 @@
     <div class="workspace">
       <section id="stage" aria-label="編集エリア">
         <div class="frame">
+          <div id="backing" hidden></div>
           <canvas id="photo" width="1" height="1" aria-label="らくがき用キャンバス"></canvas>
           <div id="safe-zone" hidden></div>
         </div>
@@ -241,6 +248,10 @@
           <button id="mini-redo" aria-label="やり直す" title="やり直す"><svg><use href="#undo-icon"/></svg></button>
           <button id="mini-pen" aria-label="ペン" title="ペン"><svg><use href="#pen-icon"/></svg></button>
           <button id="mini-eraser" aria-label="消しゴム" title="消しゴム"><svg><use href="#eraser-icon"/></svg></button>
+        </div>
+        <div id="photo-range" role="group" aria-label="写真に描ける範囲">
+          <button id="photo-inside" aria-pressed="true">枠内</button>
+          <button id="photo-edges" aria-pressed="false">枠外も</button>
         </div>
         <div class="zoom">
           <button id="zoom-out" aria-label="縮小">−</button>
@@ -321,7 +332,7 @@
           <div id="stamps" role="group" aria-label="使えるスタンプ" hidden></div>
           <p id="stamp-hint">画像も手描きも、登録せずに使えます</p>
           <div class="stamp-actions">
-            <label><svg><use href="#image-icon"/></svg>画像を選ぶ<input type="file" id="quick-stamp" accept="image/png,image/jpeg" aria-label="スタンプ画像を選ぶ"></label>
+            <label><svg><use href="#image-icon"/></svg>画像を選ぶ<input type="file" id="quick-stamp" accept="image/*" aria-label="スタンプ画像を選ぶ"></label>
             <button id="make-open"><svg><use href="#pen-icon"/></svg>手描き作成</button>
             <button id="library-open"><svg><use href="#stamp-icon"/></svg>スタンプ帳</button>
             <button id="manage-stamps" aria-label="登録スタンプを削除" aria-haspopup="dialog"><svg><use href="#trash"/></svg>削除</button>
@@ -372,7 +383,6 @@
           <li>上の画像を指で<strong>長押し</strong></li>
           <li><strong>「写真に保存」</strong>または<span><strong>「写真に追加」</strong>をタップ</span></li>
         </ol>
-        <p>元のPNGを「写真」に渡すため、画像を直接長押しします。</p>
       </div>
       <div id="file-action">
         <a class="pill primary" id="download" download="kumapuri.png" aria-describedby="file-help"><svg aria-hidden="true"><use href="#save-icon"/></svg><span>PNGを保存</span></a>
@@ -405,6 +415,24 @@
       <p id="copy-status" role="status"></p>
     </div>
   </dialog>
+  <dialog id="photo-menu" aria-labelledby="photo-menu-title">
+    <div class="dialog-head"><h2 id="photo-menu-title" tabindex="-1" autofocus>写真・背景</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
+    <label class="pill primary"><svg><use href="#image-icon"/></svg>写真を重ねる<input type="file" id="add-photo" accept="image/*"></label>
+    <p>追加した写真は「選択」で移動・拡大できます。</p>
+    <section>
+      <h2><svg><use href="#palette-icon"/></svg>背景をつける</h2>
+      <div class="bg-row">
+        <div id="bg-swatches"></div>
+        <label class="bg-custom">＋<input id="bg-color" type="color" aria-label="背景色を選ぶ" value="#ff80ba"></label>
+      </div>
+      <div class="bg-buttons">
+        <label><svg><use href="#image-icon"/></svg>背景にする<input type="file" id="bg-image" accept="image/*"></label>
+        <button id="bg-clear">背景なし</button>
+      </div>
+      <p>背景を選ぶと、写真の周りに余白ができます。</p>
+    </section>
+    <label class="swap">元の写真を入れ替える<input type="file" id="swap-photo" accept="image/*"></label>
+  </dialog>
   <dialog id="replace" aria-labelledby="replace-title">
     <div class="dialog-head"><h2 id="replace-title">写真を入れ替えますか？</h2></div>
     <p>今の写真に描いたらくがきは消えます。</p>
@@ -416,25 +444,53 @@
   <dialog id="library">
 <div class="dialog-head"><h2 id="library-title">スタンプ帳</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
 <div class="tabs"><button id="mine-tab">マイスタンプ</button><button id="community-tab">みんなのスタンプ</button></div>
-<div id="own"><div class="stamp-links"><button id="draw-new">手描きで作る</button><label>画像を選ぶ<input type="file" id="stamp-file" accept="image/png,image/jpeg"></label><button id="delete-mode"><svg><use href="#trash"/></svg>削除</button></div></div>
+<div id="own"><div class="stamp-links"><button id="draw-new">作成</button><label>画像を選ぶ<input type="file" id="stamp-file" accept="image/*"></label><button id="delete-mode"><svg><use href="#trash"/></svg>削除</button></div></div>
 <p id="lib-message" role="status"></p>
 <div id="library-grid"></div><button class="pill secondary" id="more" hidden>もっと見る</button>
 </dialog>
-<dialog id="maker">
-<div class="dialog-head"><h2>手描きスタンプ</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
-<canvas width="512" height="512" id="pad"></canvas>
-<div class="styles" id="nibs"></div>
-<div class="maker-colors">
-  <div class="palette-tabs" role="group" aria-label="スタンプ用カラーパレット">
-    <button id="maker-standard" aria-pressed="true">基本</button><button id="maker-pastel" aria-pressed="false">パステル</button>
+<dialog id="maker" aria-labelledby="maker-title">
+  <div class="maker-head">
+    <button id="maker-close" aria-label="作成をやめる"><svg><use href="#close-icon"/></svg></button>
+    <h2 id="maker-title" tabindex="-1" autofocus><svg><use href="#stamp-icon"/></svg>スタンプ作成</h2>
+    <button class="pill primary" id="done" disabled>次へ<svg><use href="#arrow"/></svg></button>
   </div>
-  <div id="inks"></div>
-</div>
-<div class="maker-row">太さ<input type="range" min="2" max="42" value="14" id="thick"><button id="maker-eraser" aria-label="消しゴム" aria-pressed="false"><svg><use href="#eraser-icon"/></svg></button><button id="revert">戻す</button></div>
-<button class="pill primary" id="done">次へ</button></dialog>
+  <div id="maker-stage">
+    <div id="maker-frame"><canvas width="512" height="512" id="pad" aria-label="スタンプに描く"></canvas></div>
+    <p id="maker-note" role="status" hidden></p>
+  </div>
+  <div id="maker-dock">
+    <div class="maker-view">
+      <label id="maker-pick"><svg><use href="#image-icon"/></svg>画像<input type="file" accept="image/*" id="maker-file" aria-label="スタンプにする画像を選ぶ"></label>
+      <div class="maker-scale">
+        <button id="maker-minus" aria-label="縮小">−</button>
+        <button id="maker-fit" aria-label="全体を表示"><span>100%</span><svg><use href="#fit-icon"/></svg></button>
+        <button id="maker-plus" aria-label="拡大">＋</button>
+      </div>
+      <button id="maker-pan" aria-label="移動" aria-pressed="false"><svg><use href="#pan-icon"/></svg><span>移動</span></button>
+      <button id="maker-fold" aria-controls="maker-tools" aria-expanded="true"><svg><use href="#down"/></svg><span>たたむ</span></button>
+    </div>
+    <div id="maker-tools">
+      <div class="styles" id="nibs" role="group" aria-label="ペンの種類"></div>
+      <div class="maker-colors">
+        <div class="palette-tabs" role="group" aria-label="スタンプ用カラーパレット">
+          <button id="maker-standard" aria-pressed="true">基本</button><button id="maker-pastel" aria-pressed="false">パステル</button>
+        </div>
+        <div id="inks"></div>
+      </div>
+      <label class="maker-width">太さ<input type="range" min="1" max="48" value="14" id="thick"><output id="thickness" for="thick">14</output></label>
+    </div>
+    <div class="maker-actions">
+      <button id="revert" aria-label="ひとつ戻す"><svg><use href="#undo-icon"/></svg><span>戻す</span></button>
+      <button id="maker-redo" aria-label="やり直す"><svg><use href="#undo-icon"/></svg><span>やり直す</span></button>
+      <button id="maker-eraser" aria-label="消しゴム" aria-pressed="false"><svg><use href="#eraser-icon"/></svg><span>消しゴム</span></button>
+      <button id="maker-reset" aria-label="白紙に戻す"><svg><use href="#reset-icon"/></svg><span>白紙</span></button>
+    </div>
+  </div>
+</dialog>
 <dialog id="stamp-detail"><div class="dialog-head"><h2 id="stamp-title">スタンプ</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
 <img id="stamp-preview" alt="スタンプのプレビュー"><p id="explain" role="status"></p>
 <button id="use-once" class="pill primary">登録せずに使う</button>
+<button id="edit-stamp" class="pill secondary"><svg><use href="#pen-icon"/></svg>落書きする</button>
 <button id="register-stamp" class="pill secondary">この端末に登録</button>
 <button id="use-stamp" class="pill primary">このスタンプを使う</button>
 <a id="stamp-png" class="pill secondary" download="kumapuri-stamp.png" hidden>PNGで保存</a>
