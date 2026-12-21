@@ -156,7 +156,7 @@ function updateObjects(rebuild){
       paint.translate(-t.x,-t.y);
       replay(t.items,paint,line);
       btn.dataset.id=t.layerId+'-'+t.first;
-      const name={stamp:'スタンプ',image:'画像',pen:'手描き'}[t.items[0].kind];
+      const name=t.items[0].photo?'追加写真':{stamp:'スタンプ',image:'画像',pen:'手描き'}[t.items[0].kind];
       btn.setAttribute('aria-label',name+' '+(list.children.length+1));
       btn.append(tile,name);
       btn.onclick=()=>chooseObject(t);
@@ -240,7 +240,7 @@ function startObjectPinch(){
 }
 function place(a,ratio,x,y){
   a.ratio=clamp(ratio,a.info.min/a.info.value,a.info.max/a.info.value);
-  const pad=line?10:0;
+  const pad=line?10:-photoEdges.pad;
   const keepX=Math.min(a.target.w*a.ratio*.5,canvas.width*.03);
   const keepY=Math.min(a.target.h*a.ratio*.5,canvas.height*.03);
   a.x=clamp(x,pad+keepX-a.target.w*a.ratio/2,canvas.width-pad-keepX+a.target.w*a.ratio/2);
@@ -292,6 +292,7 @@ function paintAdjustment(a){
     ctx.clearRect(0,0,canvas.width,canvas.height);
     drawBase(ctx);
     replay(next,ctx);
+    photoEdges.paint(next);
   }
   drawSelection({x:a.x,y:a.y,w:t.w*a.ratio,h:t.h*a.ratio});
   const slider=layersOpen?$('#layer-size'):$('#size');

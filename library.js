@@ -187,6 +187,7 @@ function show(item){
  }else{
   explain('マイスタンプ・非公開'+(item.width?'（'+item.width+' × '+item.height+' px）':''));buttons('use-stamp','remove');
  }
+ if(!maker.open && (item.key||item.png))$('#edit-stamp').hidden=false;
 }
 function square(source){
  const c=document.createElement('canvas');c.width=c.height=256;
@@ -207,27 +208,28 @@ function hasInk(c){
 let creating=false;
 async function create(image){
  if(creating)return;
- const c=document.createElement('canvas');
+ const c=image instanceof HTMLCanvasElement?image:document.createElement('canvas');
  creating=true;
  try{
-  copyPhoto(image,c);
+  if(c!==image)copyPhoto(image,c);
   if(!hasInk(c))throw Error('empty');
   const png=await pngBlob(c);
   show({src:square(c).toDataURL(),png,width:c.width,height:c.height});
  }finally{
-  c.width=c.height=0;
+  if(c!==image)c.width=c.height=0;
   creating=false;
  }
+}
+async function stampImage(f){
+ const header=new Uint8Array(await f.slice(0,4).arrayBuffer());
+ if(header.join(',')!=='137,80,78,71' && !(header[0]===255&&header[1]===216&&header[2]===255))throw Error();
+ return decode(f);
 }
 async function pickStamp(e){
  const f=e.target.files[0];e.target.value='';
  if(!f)return;
  try{
-  const header=new Uint8Array(await f.slice(0,4).arrayBuffer());
-  const png=header.join(',')==='137,80,78,71';
-  const jpeg=header[0]===255&&header[1]===216&&header[2]===255;
-  if(!(png||jpeg))throw Error();
-  await create(await decode(f));
+  await create(await stampImage(f));
  }catch{
   const error='絵のあるPNGかJPEGを選んでください。';
   if(lib.open)message(error);else notify(error);
@@ -248,7 +250,7 @@ action('register-stamp',async item=>{
  const {png,...info}=item;
  const record={...info,time:Date.now(),key:random()};
  await storage('put',record,await png.arrayBuffer());
- if(maker.open){history.length=0;redraw();maker.close()}
+ closeMaker();
  await refreshTray(record.key);
  if(lib.open)list(false);
  show(record);
@@ -257,13 +259,11 @@ async function useInEditor(item){
  await refreshTray(stampId(item));
  picked=null;placeNext=true;
  settings.mode='stamp';layersOpen=pan=false;
- updateTools();detail.close();maker.close();lib.close();
+ updateTools();detail.close();closeMaker();lib.close();
 }
 action('use-once',async item=>{
- const handmade=maker.open;
  temporary={...item,temporaryId:'temp-'+(++temporaryId)};
  await useInEditor(temporary);
- if(handmade){history.length=0;redraw()}
 });
 action('use-stamp',async item=>{
  if(!item.key)guest=item;
@@ -325,20 +325,150 @@ action('report',async item=>{
  if(guest?.publicId===item.publicId){guest=null;await refreshTray()}
  detail.close();list(true);
 });
-const history=[],pc=pad.getContext('2d');
+const history=[],future=[],pc=pad.getContext('2d');
+const surface=$('#maker-stage'),frame=$('#maker-frame'),edges=new DrawingMargin(pad);
+const contacts=new Map();
 let ink=colors[0][1],style='outline',drawing,erasing=false;
-function redraw(){
- pc.clearRect(0,0,512,512);replay(drawing?[...history,drawing]:history,pc);
- $('#revert').disabled=!history.length;$('#done').disabled=!history.length || (!drawing && history.at(-1)?.kind==='erase' && !hasInk(pad));
+let picture=null,returnItem=null,zoom=1,dx=0,dy=0,panning=false,dragging,pair,renderId,noteTimer;
+let reading=false;
+function note(message){
+ const el=$('#maker-note');
+ el.textContent=message;
+ el.hidden=false;
+ clearTimeout(noteTimer);
+ noteTimer=setTimeout(()=>el.hidden=true,2700);
 }
+function redraw(){
+ cancelAnimationFrame(renderId);renderId=0;
+ const marks=drawing?[...history,drawing]:history;
+ pc.clearRect(0,0,pad.width,pad.height);
+ replay(marks,pc);
+ edges.paint(marks);
+ $('#revert').disabled=!history.length;
+ $('#maker-redo').disabled=!future.length;
+ $('#maker-reset').disabled=!picture&&!history.length&&!future.length;
+ $('#done').disabled=reading||creating||(!picture&&!history.length);
+}
+function stop(){
+ contacts.clear();
+ pair=dragging=drawing=null;
+ redraw();
+}
+function panMode(value){
+ panning=value&&zoom>1;
+ pressed($('#maker-pan'),panning);
+ surface.classList.toggle('moving',panning);
+}
+function layoutMaker(){
+ const w=surface.clientWidth,h=surface.clientHeight;
+ if(!w||!h)return;
+ const a=pad.width+edges.pad*2,b=pad.height+edges.pad*2;
+ const s=Math.min((w-12)/a,(h-12)/b)*zoom;
+ const limit=(d,v)=>zoom===1?0:Math.max(0,(d*s-v)/2)+Math.min(v,d*s)*.30;
+ dx=clamp(dx,-limit(a,w)/s,limit(a,w)/s);
+ dy=clamp(dy,-limit(b,h)/s,limit(b,h)/s);
+ Object.assign(frame.style,{width:pad.width*s+'px',height:pad.height*s+'px',
+  left:w/2+(dx-pad.width/2)*s+'px',top:h/2+(dy-pad.height/2)*s+'px'});
+ $('#maker-fit span').textContent=Math.round(zoom*100)+'%';
+ $('#maker-minus').disabled=$('#maker-pan').disabled=zoom===1;
+ $('#maker-plus').disabled=zoom>=64;
+ if(zoom===1)panMode(false);
+}
+new ResizeObserver(layoutMaker).observe(surface);
+function fitMaker(){
+ zoom=1;dx=dy=0;panMode(false);layoutMaker();
+}
+function zoomMaker(k,start={x:0,y:0},end=start){
+ const scale=frame.getBoundingClientRect().width/pad.width;
+ if(!scale)return;
+ const next=clamp(zoom*k,1,64);
+ dx+=(end.x*zoom/next-start.x)/scale;
+ dy+=(end.y*zoom/next-start.y)/scale;
+ zoom=next;
+ layoutMaker();
+}
+function fold(on){
+ maker.classList.toggle('compact',on);
+ $('#maker-fold span').textContent=on?'ツール':'たたむ';
+ $('#maker-fold').setAttribute('aria-label',on?'ツールを開く':'ツールをたたむ');
+ $('#maker-fold').setAttribute('aria-expanded',String(!on));
+ layoutMaker();
+}
+$('#maker-minus').onclick=()=>zoomMaker(.5);
+$('#maker-plus').onclick=()=>zoomMaker(2);
+$('#maker-fit').onclick=fitMaker;
+$('#maker-pan').onclick=()=>{stop();panMode(!panning)};
+$('#maker-fold').onclick=()=>{stop();fold(!maker.classList.contains('compact'))};
+function resetMaker(image){
+ batch++;
+ history.length=future.length=0;
+ if(picture)picture.remove();
+ picture=image;
+ const w=image?.naturalWidth||512,h=image?.naturalHeight||512;
+ const scale=importScale(w,h);
+ pad.width=Math.max(1,Math.round(w*scale));pad.height=Math.max(1,Math.round(h*scale));
+ if(image){image.alt='';image.draggable=false;frame.prepend(image)}
+ edges.configure(!!image);
+ $('#maker-note').hidden=true;
+ erasing=false;sync();stop();fitMaker();
+}
+function openMaker(image=null,item=null){
+ returnItem=item;
+ maker.showModal();
+ fold(false);
+ resetMaker(image);
+ $('#maker-dock').scrollTop=0;
+ $('#nibs').querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function closeMaker(){
+ if(!maker.open)return;
+ maker.close();
+ resetMaker(null);
+ returnItem=null;
+}
+function cancelMaker(){
+ if(creating||reading)return;
+ if(history.length&&!confirm('描いた内容を破棄して閉じますか？'))return;
+ const item=returnItem;
+ closeMaker();
+ if(item)show(item);
+}
+$('#maker-close').onclick=cancelMaker;
+maker.oncancel=e=>{e.preventDefault();cancelMaker()};
+$('#maker-reset').onclick=()=>{
+ if(!reading && !creating && confirm('スタンプの画像と落書きを消して白紙に戻しますか？'))resetMaker(null);
+};
+$('#maker-file').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';
+ if(!f||reading||creating)return;
+ reading=true;stop();
+ try{
+  const image=await stampImage(f);
+  if(history.length&&!confirm('描いた内容を消して、画像を入れ替えますか？'))return;
+  resetMaker(image);
+ }catch{note('JPEGかPNGの画像を選んでください')}
+ finally{reading=false;redraw()}
+};
+action('edit-stamp',async item=>{
+ // Work on a copy; registering the result must not replace the original.
+ const image=new Image();
+ const url=item.png?URL.createObjectURL(item.png):await stampURL(item);
+ try{image.src=url;await image.decode()}
+ finally{if(url.startsWith('blob:'))URL.revokeObjectURL(url)}
+ detail.close();
+ openMaker(image,item);
+});
 function sync(){
  for(const b of $('#inks').children)pressed(b,b.value===ink);
  pressed($('#maker-eraser'),erasing);
  for(const b of $('#nibs').children)pressed(b,!erasing&&b.value===style);
 }
-$('#maker-eraser').onclick=()=>{erasing=!erasing;batch++;sync()};
+$('#maker-eraser').onclick=()=>{panMode(false);erasing=!erasing;batch++;sync()};
+$('#thick').oninput=e=>$('#thickness').value=e.target.value;
 for(const key in pens){
- const b=penButton(key);b.value=key;b.onclick=()=>{if(style!==key)batch++;style=key;erasing=false;sync()};$('#nibs').append(b);
+ const b=penButton(key);b.value=key;
+ b.onclick=()=>{if(style!==key)batch++;style=key;erasing=false;panMode(false);sync()};
+ $('#nibs').append(b);
 }
 function makerPalette(set){
  pressed($('#maker-standard'),set===colors);
@@ -347,7 +477,7 @@ function makerPalette(set){
  for(const [name,color] of set){
   const b=document.createElement('button');
   b.value=color;b.style.setProperty('--swatch',color);b.setAttribute('aria-label',name);
-  b.onclick=()=>{if(ink!==color)batch++;ink=color;sync()};
+  b.onclick=()=>{if(ink!==color)batch++;ink=color;erasing=false;panMode(false);sync()};
   $('#inks').append(b);
  }
  sync();
@@ -355,21 +485,101 @@ function makerPalette(set){
 $('#maker-standard').onclick=()=>makerPalette(colors);
 $('#maker-pastel').onclick=()=>makerPalette(pastels);
 makerPalette(colors);
-$('#make-open').onclick=$('#draw-new').onclick=()=>{erasing=false;maker.showModal();sync();redraw()};
-$('#revert').onclick=()=>{batch++;history.pop();redraw()};
-$('#done').onclick=()=>create(pad).catch(()=>notify('スタンプにする絵を描いてください。'));
-function pos(e){const r=pad.getBoundingClientRect();return {x:512*(e.clientX-r.x)/r.width,y:512*(e.clientY-r.y)/r.height}}
-pad.onpointerdown=e=>{
- if(drawing || (erasing&&!history.length))return;
- pad.setPointerCapture(e.pointerId);
- drawing={kind:erasing?'erase':'pen',style,color:ink,size:+$('#thick').value,points:[pos(e)],id:e.pointerId};
+$('#make-open').onclick=$('#draw-new').onclick=()=>openMaker();
+function moveMark(from,to){
+ if(!from.length||creating||reading)return;
+ batch++;to.push(from.pop());stop();
+}
+$('#revert').onclick=()=>moveMark(history,future);
+$('#maker-redo').onclick=()=>moveMark(future,history);
+$('#done').onclick=async()=>{
+ if(creating||reading)return;
+ stop();
+ // Composite behind the ink only while encoding. The eraser can never
+ // cut holes in the user's original photo.
+ if(picture){
+  pc.save();
+  pc.globalCompositeOperation='destination-over';
+  pc.imageSmoothingQuality='high';
+  pc.drawImage(picture,0,0,pad.width,pad.height);
+  pc.restore();
+ }
+ let full;
+ try{
+  full=edges.expand(pad);
+  $('#done').disabled=true;
+  await create(full);
+ }catch{note('絵を描くか画像を選んでください')}
+ finally{
+  if(full&&full!==pad)full.width=full.height=0;
+  redraw();
+ }
+};
+function pos(e){
+ const r=pad.getBoundingClientRect();
+ return {x:pad.width*(e.clientX-r.left)/r.width,y:pad.height*(e.clientY-r.top)/r.height};
+}
+function localPoint(e){
+ const r=surface.getBoundingClientRect();
+ return {x:e.clientX-r.left-r.width/2,y:e.clientY-r.top-r.height/2};
+}
+function fingers(){
+ const [a,b]=contacts.values();
+ return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+}
+surface.onpointerdown=e=>{
+ if(e.button!==0||creating||reading)return;
+ surface.setPointerCapture(e.pointerId);
+ const p=localPoint(e);
+ contacts.set(e.pointerId,p);
+ if(contacts.size>=2){
+  drawing=dragging=null;
+  pair=fingers();redraw();return;
+ }
+ if(panning){dragging=p;return}
+ const q=pos(e);
+ if(!edges.contains(q)||(erasing&&!history.length))return;
+ const unit=Math.min(pad.width,pad.height)/512;
+ drawing={kind:erasing?'erase':'pen',style,color:ink,size:Math.max(1,+$('#thick').value*unit),points:[q],id:e.pointerId};
  if(erasing)batch++;else groupStroke(drawing,history.at(-1));
  redraw();
 };
-pad.onpointermove=e=>{if(drawing?.id===e.pointerId){drawing.points.push(pos(e));redraw()}};
-pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{
- if(drawing?.id!==e.pointerId)return;
- if(e.type==='pointerup'){drawing.end=performance.now();history.push(drawing)}
- drawing=null;redraw();
+function addPoint(e){
+ const p=pos(e),previous=drawing.points.at(-1);
+ if(previous.x!==p.x||previous.y!==p.y)drawing.points.push(p);
+}
+surface.onpointermove=e=>{
+ if(!contacts.has(e.pointerId))return;
+ const p=localPoint(e);
+ contacts.set(e.pointerId,p);
+ if(pair&&contacts.size>1){
+  const next=fingers();zoomMaker(next.d/pair.d,pair,next);pair=next;
+ }else if(dragging){
+  zoomMaker(1,dragging,p);dragging=p;
+ }else if(drawing?.id===e.pointerId){
+  const coalesced=e.getCoalescedEvents?.();
+  for(const sample of coalesced?.length?coalesced:[e])addPoint(sample);
+  if(!renderId)renderId=requestAnimationFrame(redraw);
+ }
 };
+surface.onpointerup=surface.onpointercancel=surface.onlostpointercapture=e=>{
+ if(!contacts.delete(e.pointerId))return;
+ if(drawing?.id===e.pointerId){
+  if(e.type==='pointerup'){
+   addPoint(e);
+   drawing.end=performance.now();history.push(drawing);future.length=0;
+  }
+  drawing=null;redraw();
+ }
+ if(contacts.size<2)pair=null;
+ else pair=fingers();
+ dragging=null;
+};
+surface.oncontextmenu=e=>e.preventDefault();
+for(const type of ['touchmove','gesturestart'])surface.addEventListener(type,e=>e.preventDefault(),{passive:false});
+surface.addEventListener('wheel',e=>{
+ e.preventDefault();
+ if(!drawing)zoomMaker(Math.exp(-e.deltaY*.003),localPoint(e));
+},{passive:false});
+window.addEventListener('blur',()=>{if(maker.open&&contacts.size)stop()});
 })();
