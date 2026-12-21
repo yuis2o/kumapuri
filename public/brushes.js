@@ -2,7 +2,7 @@
 
 // One call paints a group of strokes. Each pass covers the entire group,
 // so later strokes cannot leave an outline across an earlier stroke's core.
-function drawBrush(ctx, strokes, scale = 1) {
+function drawBrush(ctx, strokes, large = false) {
   if (!strokes.length) return;
   const first = strokes[0];
   const style = first.style || (first.outline ? 'outline' : 'normal');
@@ -107,7 +107,6 @@ function drawBrush(ctx, strokes, scale = 1) {
   }
 
   ctx.save();
-  ctx.scale(scale,scale);
   ctx.lineCap = style === 'pixel' ? 'square' : 'round';
   ctx.lineJoin = 'round';
   function pass(width, ink, opacity=1, dx=0, dy=0, dashed=false) {
@@ -150,7 +149,7 @@ function drawBrush(ctx, strokes, scale = 1) {
       pass(1.56,color);
       pass(1.22,light(.38));
       pass(.99,light(.8));
-      pass(.78,black ? '#170e22' : '#fff');
+      pass(black ? .58 : .78,black ? '#170e22' : '#fff');
       break;
     }
     case 'pixel':
@@ -161,7 +160,7 @@ function drawBrush(ctx, strokes, scale = 1) {
       pass(1.02,color,1,.05,.05);
       break;
     case 'puffy':
-      drawJelly(ctx,groups,strokes,color);
+      drawJelly(ctx,groups,strokes,color,large);
       break;
     case 'translucent':
       // Canvas composites all the subpaths of a single stroke just once.
@@ -231,7 +230,7 @@ function translucentGroup(ctx,groups,color,strokes) {
 // heart as one convex jelly surface, including across changes in pen width.
 const jellyTiles=new Map();
 let jellyPixels=0;
-function drawJelly(ctx,groups,strokes,color){
+function drawJelly(ctx,groups,strokes,color,large){
   const last=strokes[strokes.length-1];
   const fixed=last.end!==undefined;
   const transform=ctx.getTransform();
@@ -248,9 +247,10 @@ function drawJelly(ctx,groups,strokes,color){
       ctx.restore();
     }
     ctx.imageSmoothingEnabled=true;
+    if(large)ctx.imageSmoothingQuality='high';
     ctx.drawImage(tile.image,tile.x,tile.y,tile.w,tile.h);
   }
-  const cached=fixed&&jellyTiles.get(last);
+  const cached=fixed&&!large&&jellyTiles.get(last);
   if(cached&&cached.cacheKey===cacheKey)return paint(cached);
   let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,tip=0;
   for(const {points,size} of strokes){
@@ -270,8 +270,11 @@ function drawJelly(ctx,groups,strokes,color){
   const w=Math.ceil(Math.min(Math.max(left,right)+tip,x1+3))-x;
   const h=Math.ceil(Math.min(Math.max(top,bottom)+tip,y1+3))-y;
   if(w<=0||h<=0)return;
-  const budget=fixed?720000:90000;
-  const factor=Math.min(Math.max(1,Math.min(fixed?2.6:1.65,18/tip)),Math.sqrt(budget/(w*h)),3072/Math.max(w,h));
+  // Resolve highlights at the output scale where possible, bounding the
+  // distance/blur buffers on mobile. Never evict the editor's cached tile.
+  const budget=large?2000000:fixed?720000:90000;
+  const detail=Math.max(1,Math.min(fixed?2.6:1.65,18/tip),large?Math.abs(a):0);
+  const factor=Math.min(detail,Math.sqrt(budget/(w*h)),(large?4096:3072)/Math.max(w,h));
   const image=document.createElement('canvas');
   const width=image.width=Math.max(3,Math.ceil(w*factor));
   const height=image.height=Math.max(3,Math.ceil(h*factor));
@@ -288,7 +291,7 @@ function drawJelly(ctx,groups,strokes,color){
   const tile={image,x,y,w,h,factor,cacheKey};
   paint(tile);
   // Reuse finished groups when replaying a layer; bound memory on iPhones.
-  if(fixed){
+  if(fixed&&!large){
     if(cached){
       jellyPixels-=cached.image.width*cached.image.height;
       jellyTiles.delete(last);

@@ -18,18 +18,17 @@ function coordinates(item) {
     flipX:m.flipX,flipY:m.flipY};
 }
 
-function itemBounds(item) {
-  const t=coordinates(item);
+function itemBounds(item,t=coordinates(item),includeGlow=false) {
   let x0,y0,x1,y1;
   if (item.kind==='image') {
     const [w,h]=formats[item.format];
     x0=Math.floor((w-item.width)/2);y0=Math.floor((h-item.height)/2);
     x1=x0+item.width;y1=y0+item.height;
   } else if (item.kind==='stamp') {
-    const r=item.size/2;
-    x0=item.x-r;x1=item.x+r;y0=item.y-r;y1=item.y+r;
+    const {width,height}=stampDimensions(item);
+    x0=item.x-width/2;x1=item.x+width/2;y0=item.y-height/2;y1=item.y+height/2;
   } else {
-    const radius=item.size*({normal:.5,translucent:.5,outline:.9,glitter:1.2,stitch:.74,neon:1.2,blackneon:1.2}[item.style]||1);
+    const radius=item.size*(includeGlow?2.5:({normal:.5,translucent:.5,outline:.9,glitter:1.2,stitch:.74,neon:1.2,blackneon:1.2}[item.style]||1));
     x0=y0=Infinity;x1=y1=-Infinity;
     for(const p of item.points){
       x0=Math.min(x0,p.x-radius);x1=Math.max(x1,p.x+radius);
@@ -114,7 +113,7 @@ function pickAt(event,point){
 }
 function scaleInfo(t){
   if(!t.whole&&t.items[0].kind==='stamp'){
-    const value=t.w*360/Math.min(canvas.width,canvas.height);
+    const value=Math.max(t.w,t.h)*360/Math.min(canvas.width,canvas.height);
     return {value,min:Math.min(8,Math.floor(value)||1),max:Math.max(360,Math.ceil(value)),percent:false};
   }
   const value=100*(t.whole?t.layer.factor:(t.items[0].transform?.s||1));
