@@ -12,11 +12,11 @@
   <link rel="icon" type="image/png" sizes="64x64" href="/assets/kumapuri-tiara-64.png">
   <link rel="manifest" href="/kumapuri.webmanifest?v=11">
   <link rel="preload" as="image" href="assets/camera.svg">
-  <link rel="stylesheet" href="style.css?v=20">
-  <script defer src="brushes.js?v=20"></script>
-  <script defer src="adjust.js?v=20"></script>
-  <script defer src="app.js?v=20"></script>
-  <script defer src="library.js?v=20"></script>
+  <link rel="stylesheet" href="style.css?v=20.1">
+  <script defer src="brushes.js?v=20.1"></script>
+  <script defer src="adjust.js?v=20.1"></script>
+  <script defer src="app.js?v=20.1"></script>
+  <script defer src="library.js?v=20.1"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -99,6 +99,11 @@
     </div>
     <ol tabindex="0" aria-label="新しい順">
       <!-- Newest first. Dates are Japan local dates. -->
+      <li>
+        <time datetime="2026-12-31">2026年12月31日</time><span>Ver. 20.1</span>
+        <h3>余白とスタンプのサイズを自由に</h3>
+        <p>「余白を追加」で写真の外にも描けます。写真とマイスタンプの幅・高さを指定できるようになりました。「写真や背景を追加」から、別の写真を重ねたり、背景画像の大きさを変えたりできます。</p>
+      </li>
       <li>
         <time datetime="2026-12-22">2026年12月22日</time><span>Ver. 20</span>
         <h3>写真に描いてスタンプを作ろう</h3>
@@ -217,7 +222,7 @@
           <label class="pill secondary" id="choose"><svg><use href="#image-icon"/></svg><span id="upload-label">写真を選ぶ</span>
             <input id="file" type="file" accept="image/*" aria-label="写真を選ぶ">
           </label>
-          <button id="photo-options" class="pill secondary" aria-haspopup="dialog" hidden><svg><use href="#image-icon"/></svg>写真・背景</button>
+          <button id="photo-options" class="pill secondary" aria-haspopup="dialog" hidden><span aria-hidden="true">＋</span>写真や背景を追加</button>
           <button id="paste" aria-label="貼り付け" title="貼り付け"><svg><use href="#paste-icon"/></svg><span>貼り付け</span></button>
           <button class="pill primary" id="save" disabled><svg><use href="#save-icon"/></svg><span id="save-label">保存する</span></button>
         </div>
@@ -249,9 +254,8 @@
           <button id="mini-pen" aria-label="ペン" title="ペン"><svg><use href="#pen-icon"/></svg></button>
           <button id="mini-eraser" aria-label="消しゴム" title="消しゴム"><svg><use href="#eraser-icon"/></svg></button>
         </div>
-        <div id="photo-range" role="group" aria-label="写真に描ける範囲">
-          <button id="photo-inside" aria-pressed="true">枠内</button>
-          <button id="photo-edges" aria-pressed="false">枠外も</button>
+        <div id="photo-range">
+          <button id="photo-edges" aria-haspopup="dialog"><svg><use href="#fit-icon"/></svg><span>余白を追加</span></button>
         </div>
         <div class="zoom">
           <button id="zoom-out" aria-label="縮小">−</button>
@@ -415,9 +419,36 @@
       <p id="copy-status" role="status"></p>
     </div>
   </dialog>
+  <dialog id="size-dialog" aria-labelledby="size-title">
+    <div class="dialog-head"><h2 id="size-title" tabindex="-1" autofocus>写真の余白とサイズ</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
+    <div class="size-body">
+      <div class="size-preview">
+        <canvas id="size-sample" aria-label="仕上がりのプレビュー"></canvas>
+      </div>
+      <div class="size-controls">
+        <div class="size-presets" role="group" aria-label="サイズを選ぶ">
+          <button id="size-original">余白なし</button>
+          <button id="size-margin">余白つき</button>
+          <button data-aspect="1">正方形</button>
+          <button data-aspect="0.75">縦長</button>
+          <button data-aspect="1.3333333333333333">横長</button>
+        </div>
+        <h3>仕上がりサイズ <small>（px）</small></h3>
+        <div class="size-fields">
+          <label>幅<input id="output-width" type="number" min="1" max="8192" step="1" inputmode="numeric" required></label>
+          <span aria-hidden="true">×</span>
+          <label>高さ<input id="output-height" type="number" min="1" max="8192" step="1" inputmode="numeric" required></label>
+        </div>
+        <label id="content-row" class="scale-row"><span id="content-label">写真の大きさ</span><input type="range" id="content-scale" min="20" max="100" value="100"><output for="content-scale"></output></label>
+        <label id="bg-row" class="scale-row" hidden>背景画像の大きさ<input type="range" id="bg-scale" min="20" max="300" value="100"><output for="bg-scale"></output></label>
+        <p id="size-hint" aria-live="polite"></p>
+        <button id="size-apply" class="pill primary">このサイズにする</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="photo-menu" aria-labelledby="photo-menu-title">
-    <div class="dialog-head"><h2 id="photo-menu-title" tabindex="-1" autofocus>写真・背景</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
-    <label class="pill primary"><svg><use href="#image-icon"/></svg>写真を重ねる<input type="file" id="add-photo" accept="image/*"></label>
+    <div class="dialog-head"><h2 id="photo-menu-title" tabindex="-1" autofocus>写真や背景を追加</h2><button class="close" aria-label="閉じる"><svg><use href="#close-icon"/></svg></button></div>
+    <label class="pill primary"><svg><use href="#image-icon"/></svg>別の写真を重ねる<input type="file" id="add-photo" accept="image/*"></label>
     <p>追加した写真は「選択」で移動・拡大できます。</p>
     <section>
       <h2><svg><use href="#palette-icon"/></svg>背景をつける</h2>
@@ -426,10 +457,10 @@
         <label class="bg-custom">＋<input id="bg-color" type="color" aria-label="背景色を選ぶ" value="#ff80ba"></label>
       </div>
       <div class="bg-buttons">
-        <label><svg><use href="#image-icon"/></svg>背景にする<input type="file" id="bg-image" accept="image/*"></label>
+        <label><svg><use href="#image-icon"/></svg>画像を背景に<input type="file" id="bg-image" accept="image/*"></label>
         <button id="bg-clear">背景なし</button>
       </div>
-      <p>背景を選ぶと、写真の周りに余白ができます。</p>
+      <button id="bg-size"><svg><use href="#fit-icon"/></svg>背景のサイズと余白を調整</button>
     </section>
     <label class="swap">元の写真を入れ替える<input type="file" id="swap-photo" accept="image/*"></label>
   </dialog>
@@ -451,7 +482,8 @@
 <dialog id="maker" aria-labelledby="maker-title">
   <div class="maker-head">
     <button id="maker-close" aria-label="作成をやめる"><svg><use href="#close-icon"/></svg></button>
-    <h2 id="maker-title" tabindex="-1" autofocus><svg><use href="#stamp-icon"/></svg>スタンプ作成</h2>
+    <h2 id="maker-title" tabindex="-1" autofocus>スタンプ作成</h2>
+    <button id="maker-size" aria-haspopup="dialog"><svg><use href="#fit-icon"/></svg>サイズ</button>
     <button class="pill primary" id="done" disabled>次へ<svg><use href="#arrow"/></svg></button>
   </div>
   <div id="maker-stage">
