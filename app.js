@@ -109,6 +109,8 @@ function updateButtons() {
   $('#save').disabled = !ready || loading;
   $('#photo-options').hidden=line||!ready;
   $('#photo-options').disabled=loading;
+  $('#photo-range').hidden=line||!ready;
+  $('#photo-edges').disabled=loading;
   $('#choose').hidden=!line&&ready;
   $('#file').disabled = $('#back').disabled = $('#paste').disabled = $('#format').disabled = loading;
   $('.loading').hidden = !loading;
@@ -484,6 +486,17 @@ function sizeCanvas(w,h) {
   fit();
 }
 
+// One pixel-aligned geometry for preview, gesture bounds, and PNG.
+// true keeps automatic, trimmable room around an imported stamp.
+// Explicit dimensions always retain every requested transparent pixel.
+function frameBox(w,h,size){
+  const n=size===true?Math.max(1,Math.round(Math.min(w,h)*.2)):0;
+  const W=size?.width||w+2*n,H=size?.height||h+2*n;
+  const k=size?.width?Math.min(W/w,H/h)*size.scale/100:1;
+  const dw=Math.max(1,Math.round(w*k)),dh=Math.max(1,Math.round(h*k));
+  return {W,H,dw,dh,l:Math.floor((W-dw)/2),t:Math.floor((H-dh)/2)};
+}
+
 // Four transparent strips around the bitmap. Input stays in the original
 // image coordinates, including negative positions to its left and above.
 // Allocate only the sides actually touched by the pen or a stamp.
@@ -491,30 +504,31 @@ class DrawingMargin {
   constructor(surface){
     this.surface=surface;
     this.sides=[];
-    this.pad=0;
   }
-  configure(enabled){
+  configure(size){
     const {width:w,height:h,parentElement:frame}=this.surface;
-    const n=enabled?Math.max(1,Math.round(Math.min(w,h)*.2)):0;
-    if(this.pad===n && this.w===w && this.h===h)return;
+    if(this.config===size && this.w===w && this.h===h)return;
     for(const {tile} of this.sides){
       if(tile){tile.remove();tile.width=tile.height=0}
     }
-    this.w=w; this.h=h; this.pad=n;
-    this.sides=[];
-    frame.classList.toggle('with-margin',!!n);
-    if(!n)return;
-    frame.style.setProperty('--mx',100*n/w+'%');
-    frame.style.setProperty('--my',100*n/h+'%');
-    this.sides=[[-n,-n,w+2*n,n],[-n,h,w+2*n,n],[-n,0,n,h],[w,0,n,h]]
-      .map(([x,y,width,height])=>({x,y,width,height}));
+    this.w=w; this.h=h; this.config=size;
+    const {W,H,dw,dh,l,t}=this.box=frameBox(w,h,size);
+    const fx=this.fx=dw/w,fy=this.fy=dh/h;
+    const r=W-l-dw,b=H-t-dh;
+    this.left=l/fx;this.right=r/fx;this.top=t/fy;this.bottom=b/fy;
+    frame.classList.toggle('with-margin',W>dw||H>dh);
+    const inset=[-t/dh,-r/dw,-b/dh,-l/dw].map(v=>v*100+'%');
+    frame.style.setProperty('--margin-inset',inset.join(' '));
+    this.sides=[[0,0,W,t],[0,t+dh,W,b],[0,t,l,dh],[l+dw,t,r,dh]]
+      .filter(([, ,pw,ph])=>pw&&ph)
+      .map(([ox,oy,pw,ph])=>({ox,oy,pw,ph,x:(ox-l)/fx,y:(oy-t)/fy,width:pw/fx,height:ph/fy}));
   }
   contains(point){
-    return point.x>=-this.pad && point.y>=-this.pad &&
-      point.x<=this.w+this.pad && point.y<=this.h+this.pad;
+    return point.x>=-this.left && point.y>=-this.top &&
+      point.x<=this.w+this.right && point.y<=this.h+this.bottom;
   }
   paint(items){
-    if(!this.pad)return;
+    if(!this.sides.length)return;
     const bounds=items.map(item=>itemBounds(item,coordinates(item),true));
     for(const side of this.sides){
       const {x,y,width,height}=side;
@@ -524,27 +538,41 @@ class DrawingMargin {
         const tile=side.tile=document.createElement('canvas');
         tile.className='draw-margin';
         tile.setAttribute('aria-hidden','true');
-        tile.width=width;tile.height=height;
+        tile.width=side.pw;tile.height=side.ph;
         Object.assign(tile.style,{left:x/this.w*100+'%',top:y/this.h*100+'%',
           width:width/this.w*100+'%',height:height/this.h*100+'%'});
         this.surface.parentElement.append(tile);
       }
       const paint=side.tile.getContext('2d');
-      paint.clearRect(0,0,width,height);
+      paint.clearRect(0,0,side.pw,side.ph);
       if(!needed)continue;
       paint.save();
-      paint.translate(-x,-y);
+      paint.setTransform(this.fx,0,0,this.fy,this.box.l-side.ox,this.box.t-side.oy);
       replay(items,paint);
       paint.restore();
     }
   }
-  // Preserve all original pixels, including transparent ones. Only trim the
-  // additional space, using actual alpha so erasing removes the margin too.
   expand(source,bg=null){
+    if(this.config?.width){
+      const {W,H,l,t,dw,dh}=this.box;
+      if(!bg&&W===dw&&H===dh&&W===this.w&&H===this.h)return source;
+      const result=document.createElement('canvas');
+      result.width=W;result.height=H;
+      const paint=result.getContext('2d');
+      if(bg)paintBackground(paint,bg,this.config.bgZoom);
+      // WebKit's high-quality filter can turn opaque pixels into alpha
+      // 254 when resampling. Use bilinear filtering near native size.
+      paint.imageSmoothingQuality=dw*2>=this.w?'medium':'high';
+      paint.drawImage(source,l,t,dw,dh);
+      for(const {tile,ox,oy} of this.sides)if(tile)paint.drawImage(tile,ox,oy);
+      return result;
+    }
+    // Until an explicit size is chosen, only trim unused, transparent
+    // space outside the original picture.
     let left=0,top=0,right=this.w,bottom=this.h;
     if(bg){
-      left=top=-this.pad;
-      right+=this.pad;bottom+=this.pad;
+      left=-this.left;top=-this.top;
+      right+=this.right;bottom+=this.bottom;
     }
     for(const {tile,x,y,width,height} of bg?[]:this.sides){
       if(!tile)continue;
@@ -576,27 +604,124 @@ class DrawingMargin {
     return result;
   }
 }
+// This dialog only previews edits. Closing it must not change the working
+// image, the current zoom or the available undo/redo steps.
+function openSizeDialog({surface,current,bg,picture,marks,maker=false,apply}){
+  const dialog=$('#size-dialog'),sample=$('#size-sample'),hint=$('#size-hint');
+  const width=$('#output-width'),height=$('#output-height'),scale=$('#content-scale'),zoom=$('#bg-scale');
+  const confirm=$('#size-apply'),original=$('#size-original'),margin=$('#size-margin');
+  const {width:w,height:h}=surface,blank=maker&&!picture&&!marks.length;
+  const presets=[...dialog.querySelectorAll('.size-presets button')];
+  $('#size-title').textContent=maker?'スタンプのサイズ':bg?'写真と背景のサイズ':'写真の余白とサイズ';
+  $('#content-label').textContent=maker?'絵の大きさ':'写真の大きさ';
+  $('#content-row').hidden=blank;
+  $('#bg-row').hidden=!bg?.image;
+  original.textContent=blank?'元のサイズ':'余白なし';
+  margin.hidden=blank;
+  zoom.value=current?.bgZoom||100;
+
+  // Keep the exact fit for the margin preset, even if the percentage
+  // displayed next to the slider has been rounded.
+  let fitPercent,choice,selected;
+  function renderPreview(size){
+    const {W,H,l,t,dw,dh}=frameBox(w,h,size);
+    const k=Math.min(720/W,620/H);
+    sample.width=Math.max(1,Math.round(W*k));
+    sample.height=Math.max(1,Math.round(H*k));
+    const c=sample.getContext('2d');
+    c.save();
+    c.scale(sample.width/W,sample.height/H);
+    c.translate(l,t);
+    c.scale(dw/w,dh/h);
+    replay(marks,c);
+    c.globalCompositeOperation='destination-over';
+    if(picture)c.drawImage(picture,0,0,w,h);
+    else if(!maker)drawBase(c);
+    c.restore();
+    if(bg){
+      c.globalCompositeOperation='destination-over';
+      paintBackground(c,bg,size.bgZoom);
+    }
+    hint.textContent=blank?'透明なキャンバスに、このサイズで描けます。':
+      W>dw||H>dh?'余白にも描けます。チェック柄は透明です。':
+      bg?'写真を小さくすると、周りに背景が見えます。':
+      '絵や写真を小さくすると、周りに描ける余白ができます。';
+  }
+  function refresh(){
+    const W=width.valueAsNumber,H=height.valueAsNumber;
+    const valid=width.validity.valid&&height.validity.valid&&W*H<=16000000;
+    confirm.disabled=!valid;
+    hint.classList.toggle('invalid',!valid);
+    scale.nextElementSibling.value=scale.value+'%';
+    zoom.nextElementSibling.value=zoom.value+'%';
+    for(const button of presets)pressed(button,selected===button);
+    if(!valid){
+      hint.textContent=W*H>16000000?'幅 × 高さが1,600万画素以内になるように小さくしてください。':'幅と高さは1〜8,192の整数で入力してください。';
+      choice=null;
+      return;
+    }
+    choice={width:W,height:H,scale:blank?100:fitPercent,bgZoom:+zoom.value};
+    renderPreview(choice);
+  }
+  function fill(W,H,percent,button){
+    width.value=W;height.value=H;
+    fitPercent=percent;
+    scale.value=Math.round(percent);
+    selected=button;
+    refresh();
+  }
+  function preset(button){
+    if(button===original)return fill(w,h,100,button);
+    if(button===margin){
+      const {W,H}=frameBox(w,h,true),k=importScale(W,H);
+      return fill(Math.max(1,Math.floor(W*k)),Math.max(1,Math.floor(H*k)),100/Math.min(W/w,H/h),button);
+    }
+    const aspect=+button.dataset.aspect;
+    const side=Math.max(w,h);
+    const W=Math.max(1,Math.round(side*Math.min(1,aspect)));
+    const H=Math.max(1,Math.round(side/Math.max(1,aspect)));
+    const k=importScale(W,H);
+    fill(Math.floor(W*k),Math.floor(H*k),blank?100:fitPercent,button);
+  }
+  for(const button of presets)button.onclick=()=>preset(button);
+  width.oninput=height.oninput=()=>{selected=null;refresh()};
+  scale.oninput=()=>{selected=null;fitPercent=+scale.value;refresh()};
+  zoom.oninput=refresh;
+  confirm.onclick=()=>{
+    if(!choice)return;
+    dialog.close();
+    apply(choice);
+  };
+  dialog.onclose=()=>{
+    sample.width=sample.height=1;
+    confirm.onclick=width.oninput=height.oninput=scale.oninput=zoom.oninput=dialog.onclose=null;
+    for(const button of presets)button.onclick=null;
+  };
+  if(current?.width)fill(current.width,current.height,current.scale,null);
+  else preset(blank?original:margin);
+  dialog.showModal();
+  dialog.scrollTop=0;
+}
+
 const photoEdges=new DrawingMargin(canvas);
 let outside=false;
 function syncMargins(){
   photoEdges.configure(!line && outside);
-  pressed($('#photo-inside'),!outside);
-  pressed($('#photo-edges'),outside);
-  $('#photo-range').hidden=line;
+  const changed=photoEdges.sides.length>0;
+  $('#photo-edges span').textContent=changed?'余白を調整':'余白を追加';
+  $('#photo-edges').classList.toggle('sized',changed);
   syncBackground();
 }
-function chooseMargins(enabled){
-  if(line||loading||enabled===outside)return;
+function openPhotoSize(){
+  if(line||loading||!ready)return;
   cancelGesture();
-  batch++;
-  outside=enabled;
-  picked=null;
-  restore();
-  fit();
-  notify(enabled?'点線の内側まで描けます':'写真の枠内だけを表示・保存します');
+  openSizeDialog({surface:canvas,current:outside,bg:background,marks:edits,apply:size=>{
+    const native=size.width===canvas.width&&size.height===canvas.height&&size.scale===100;
+    setPhotoFrame(background,native&&size.bgZoom===100?false:size);
+  }});
 }
-$('#photo-inside').onclick=()=>chooseMargins(false);
-$('#photo-edges').onclick=()=>chooseMargins(true);
+$('#photo-edges').onclick=openPhotoSize;
+$('#bg-size').onclick=()=>{photoMenu.close();openPhotoSize()};
 
 function restore() {
   if (line) {
@@ -619,6 +744,7 @@ function travel(step) {
   batch++;
   cancelGesture();
   picked=null;
+  let resized=false;
   if (line) {
     if (!timeline[index + step]) return;
     index += step;
@@ -628,6 +754,7 @@ function travel(step) {
     if(!entry)return;
     const {at,removed,added}=entry;
     if(entry.backdrop){
+      resized=true;
       const state=step>0?entry.backdrop.after:entry.backdrop.before;
       background=state.background;outside=state.outside;
     }else if(entry.flip)photoSign[entry.flip]*=-1;
@@ -636,7 +763,8 @@ function travel(step) {
     cursor+=step;
   }
   restore();
-  if(!line)layout();
+  if(resized)fit();
+  else if(!line)layout();
 }
 $('#undo').onclick = () => travel(-1);
 $('#redo').onclick = () => travel(1);
@@ -673,12 +801,15 @@ let pinch = null;
 let drag = null;
 const clamp = (n,lo,hi) => Math.max(lo,Math.min(hi,n));
 
+function viewBox(){
+  return !line&&photoEdges.box?photoEdges.box:frameBox(canvas.width,canvas.height,false);
+}
 function layout() {
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
-  const border = 2 * photoEdges.pad;
-  const scale = Math.min(w / (canvas.width+border), h / (canvas.height+border)) * view.zoom;
-  const width = canvas.width * scale, height = canvas.height * scale;
+  const {W,H,dw,dh}=viewBox();
+  const scale = Math.min(w/W,h/H) * view.zoom;
+  const width = dw*scale, height = dh*scale;
   if (view.width) {
     view.x *= width / view.width;
     view.y *= height / view.height;
@@ -692,14 +823,16 @@ function position() {
   const w = stage.clientWidth, h = stage.clientHeight;
   // When the entire picture fits, a second fingertip must not nudge it.
   const bounds = (d,v) => view.zoom === 1 ? 0 : Math.max(0,(d-v)/2) + Math.min(d,v)*.30;
-  const mx = bounds(view.width,w), my = bounds(view.height,h);
+  const {W,H,l,t,dw,dh}=viewBox();
+  const sx=view.width/dw,sy=view.height/dh;
+  const mx = bounds(W*sx,w), my = bounds(H*sy,h);
   view.x = clamp(view.x,-mx,mx);
   view.y = clamp(view.y,-my,my);
   // CSS-sized frames keep the browser from trying to allocate a 64x canvas.
   photoFrame.style.width = view.width + 'px';
   photoFrame.style.height = view.height + 'px';
-  photoFrame.style.left = ((w-view.width)/2 + view.x) + 'px';
-  photoFrame.style.top = ((h-view.height)/2 + view.y) + 'px';
+  photoFrame.style.left = (w/2+(l-W/2)*sx+view.x) + 'px';
+  photoFrame.style.top = (h/2+(t-H/2)*sy+view.y) + 'px';
   $('#zoom-value').textContent = Math.round(100*view.zoom) + '%';
   $('#zoom-in').disabled = view.zoom >= 64;
   $('#zoom-out').disabled = view.zoom <= 1;
@@ -755,7 +888,7 @@ $('#fold').onclick = () => {
 // A Pencil tap with slight tip movement can end without a Safari click.
 // Handle pen releases directly. Keep real finger, mouse and keyboard clicks.
 let penButtonDown = null, penRelease = null;
-for(const controls of [$('.view-controls'),$('#maker')])controls.addEventListener('pointerdown', e => {
+for(const controls of [$('.view-controls'),$('#maker'),$('#size-dialog')])controls.addEventListener('pointerdown', e => {
   if (e.pointerType !== 'pen' || e.button !== 0) return;
   const button = e.target.closest('button:enabled');
   if (!button) return;
@@ -1119,20 +1252,27 @@ function syncBackground(){
   if(backing.hidden){backing.replaceChildren();return}
   if(background.image){
     if(backing.firstChild!==background.image)backing.replaceChildren(background.image);
+    const {W,H}=photoEdges.box,im=background.image;
+    const k=backgroundScale(W,H,im,outside?.bgZoom);
+    im.style.width=100*im.naturalWidth*k/W+'%';
+    im.style.height=100*im.naturalHeight*k/H+'%';
     backing.style.backgroundColor='';
   }else{
     backing.replaceChildren();
     backing.style.backgroundColor=background.color;
   }
 }
-function paintBackground(c,bg){
+function backgroundScale(w,h,im,zoom=100){
+  return Math.max(w/im.naturalWidth,h/im.naturalHeight)*zoom/100;
+}
+function paintBackground(c,bg,zoom){
   const w=c.canvas.width,h=c.canvas.height;
   if(bg.color){
     c.fillStyle=bg.color;
     c.fillRect(0,0,w,h);
   }else{
     const im=bg.image;
-    const k=Math.max(w/im.naturalWidth,h/im.naturalHeight);
+    const k=backgroundScale(w,h,im,zoom);
     const a=im.naturalWidth*k,b=im.naturalHeight*k;
     c.imageSmoothingQuality='high';
     c.drawImage(im,(w-a)/2,(h-b)/2,a,b);
@@ -1141,9 +1281,16 @@ function paintBackground(c,bg){
 function setBackground(next){
   photoMenu.close();
   if(!background&&!next)return;
+  // An existing custom size always wins over automatic margins.
+  setPhotoFrame(next,next&&!outside?true:outside);
+  if(next&&!photoEdges.sides.length)notify('「余白を追加」で写真を小さくすると、周りに背景が見えます。');
+}
+function setPhotoFrame(next,size){
+  const unchanged=outside===size || (size?.width && outside?.width===size.width &&
+    outside.height===size.height && outside.scale===size.scale && outside.bgZoom===size.bgZoom);
+  if(background===next&&unchanged)return;
   batch++;
-  // Make the background visible even behind an opaque JPEG.
-  const before={background,outside},after={background:next,outside:next?true:outside};
+  const before={background,outside},after={background:next,outside:size};
   photoHistory.length=cursor;
   photoHistory.push({backdrop:{before,after}});
   cursor++;
@@ -1243,7 +1390,7 @@ $('#paste').onclick = () => {
 };
 $('#paste-zone').onbeforeinput = e=>e.preventDefault();
 document.addEventListener('paste',e => {
-  if (document.querySelector("#library[open],#maker[open],#stamp-detail[open],#photo-menu[open]") || editor.hidden || resetDialog.open || $('#replace').open || $('#export').open) return;
+  if (document.querySelector("#library[open],#maker[open],#stamp-detail[open],#photo-menu[open],#size-dialog[open]") || editor.hidden || resetDialog.open || $('#replace').open || $('#export').open) return;
   e.preventDefault();
   const file = Array.from(e.clipboardData?.files || []).find(f=>f.type.startsWith('image/'));
   if (!file) {

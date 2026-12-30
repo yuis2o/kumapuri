@@ -240,11 +240,11 @@ function startObjectPinch(){
 }
 function place(a,ratio,x,y){
   a.ratio=clamp(ratio,a.info.min/a.info.value,a.info.max/a.info.value);
-  const pad=line?10:-photoEdges.pad;
+  const {left,right,top,bottom}=line?{left:-10,right:-10,top:-10,bottom:-10}:photoEdges;
   const keepX=Math.min(a.target.w*a.ratio*.5,canvas.width*.03);
   const keepY=Math.min(a.target.h*a.ratio*.5,canvas.height*.03);
-  a.x=clamp(x,pad+keepX-a.target.w*a.ratio/2,canvas.width-pad-keepX+a.target.w*a.ratio/2);
-  a.y=clamp(y,pad+keepY-a.target.h*a.ratio/2,canvas.height-pad-keepY+a.target.h*a.ratio/2);
+  a.x=clamp(x,-left+keepX-a.target.w*a.ratio/2,canvas.width+right-keepX+a.target.w*a.ratio/2);
+  a.y=clamp(y,-top+keepY-a.target.h*a.ratio/2,canvas.height+bottom-keepY+a.target.h*a.ratio/2);
 }
 function extendAdjustment(a,event){
   const rect=canvas.getBoundingClientRect();

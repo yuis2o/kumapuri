@@ -330,7 +330,7 @@ const surface=$('#maker-stage'),frame=$('#maker-frame'),edges=new DrawingMargin(
 const contacts=new Map();
 let ink=colors[0][1],style='outline',drawing,erasing=false;
 let picture=null,returnItem=null,zoom=1,dx=0,dy=0,panning=false,dragging,pair,renderId,noteTimer;
-let reading=false;
+let reading=false,stampSize=null;
 function note(message){
  const el=$('#maker-note');
  el.textContent=message;
@@ -346,7 +346,8 @@ function redraw(){
  edges.paint(marks);
  $('#revert').disabled=!history.length;
  $('#maker-redo').disabled=!future.length;
- $('#maker-reset').disabled=!picture&&!history.length&&!future.length;
+ $('#maker-reset').disabled=!picture&&!history.length&&!future.length&&!stampSize;
+ $('#maker-size').disabled=reading||creating;
  $('#done').disabled=reading||creating||(!picture&&!history.length);
 }
 function stop(){
@@ -361,14 +362,15 @@ function panMode(value){
 }
 function layoutMaker(){
  const w=surface.clientWidth,h=surface.clientHeight;
- if(!w||!h)return;
- const a=pad.width+edges.pad*2,b=pad.height+edges.pad*2;
- const s=Math.min((w-12)/a,(h-12)/b)*zoom;
+ if(w<=12||h<=12||!edges.box)return;
+ // Pan in output pixels. Keep the exact offset even for odd-sized margins.
+ const {W,H,l,t,dw,dh}=edges.box;
+ const s=Math.min((w-12)/W,(h-12)/H)*zoom;
  const limit=(d,v)=>zoom===1?0:Math.max(0,(d*s-v)/2)+Math.min(v,d*s)*.30;
- dx=clamp(dx,-limit(a,w)/s,limit(a,w)/s);
- dy=clamp(dy,-limit(b,h)/s,limit(b,h)/s);
- Object.assign(frame.style,{width:pad.width*s+'px',height:pad.height*s+'px',
-  left:w/2+(dx-pad.width/2)*s+'px',top:h/2+(dy-pad.height/2)*s+'px'});
+ dx=clamp(dx,-limit(W,w)/s,limit(W,w)/s);
+ dy=clamp(dy,-limit(H,h)/s,limit(H,h)/s);
+ Object.assign(frame.style,{width:dw*s+'px',height:dh*s+'px',
+  left:w/2+(dx+l-W/2)*s+'px',top:h/2+(dy+t-H/2)*s+'px'});
  $('#maker-fit span').textContent=Math.round(zoom*100)+'%';
  $('#maker-minus').disabled=$('#maker-pan').disabled=zoom===1;
  $('#maker-plus').disabled=zoom>=64;
@@ -379,7 +381,7 @@ function fitMaker(){
  zoom=1;dx=dy=0;panMode(false);layoutMaker();
 }
 function zoomMaker(k,start={x:0,y:0},end=start){
- const scale=frame.getBoundingClientRect().width/pad.width;
+ const scale=frame.getBoundingClientRect().width/edges.box.dw;
  if(!scale)return;
  const next=clamp(zoom*k,1,64);
  dx+=(end.x*zoom/next-start.x)/scale;
@@ -399,8 +401,24 @@ $('#maker-plus').onclick=()=>zoomMaker(2);
 $('#maker-fit').onclick=fitMaker;
 $('#maker-pan').onclick=()=>{stop();panMode(!panning)};
 $('#maker-fold').onclick=()=>{stop();fold(!maker.classList.contains('compact'))};
-function resetMaker(image){
+$('#maker-size').onclick=()=>{
+ if(reading||creating)return;
+ stop();
+ openSizeDialog({maker:true,surface:pad,current:edges.config,picture,marks:history,apply:size=>{
+  batch++;
+  stampSize=size;
+  // Start blank stamps at the selected resolution. Once ink or a photo
+  // exists, keep its coordinate system so undo and redo still line up.
+  if(!picture&&!history.length&&!future.length){
+   pad.width=size.width;pad.height=size.height;
+   edges.configure(false);
+  }else edges.configure(size);
+  redraw();fitMaker();
+ }});
+};
+function resetMaker(image,size=null){
  batch++;
+ stampSize=size;
  history.length=future.length=0;
  if(picture)picture.remove();
  picture=image;
@@ -408,7 +426,7 @@ function resetMaker(image){
  const scale=importScale(w,h);
  pad.width=Math.max(1,Math.round(w*scale));pad.height=Math.max(1,Math.round(h*scale));
  if(image){image.alt='';image.draggable=false;frame.prepend(image)}
- edges.configure(!!image);
+ edges.configure(size||!!image);
  $('#maker-note').hidden=true;
  erasing=false;sync();stop();fitMaker();
 }
@@ -445,7 +463,8 @@ $('#maker-file').onchange=async e=>{
  try{
   const image=await stampImage(f);
   if(history.length&&!confirm('描いた内容を消して、画像を入れ替えますか？'))return;
-  resetMaker(image);
+  // An explicitly chosen canvas also applies when the photo is picked later.
+  resetMaker(image,stampSize);
  }catch{note('JPEGかPNGの画像を選んでください')}
  finally{reading=false;redraw()}
 };
