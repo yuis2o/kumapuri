@@ -2,7 +2,8 @@
 
 const $ = selector => document.querySelector(selector);
 const canvas = $('#photo');
-const ctx = canvas.getContext('2d');
+// Drawing reads small patches back for joined strokes, erasing and PNG checks.
+const ctx = canvas.getContext('2d',{willReadFrequently:true});
 const base = document.createElement('canvas');
 const beforeStroke = document.createElement('canvas');
 const colors = [
@@ -305,7 +306,14 @@ function erasedItems(items,stroke){
 // destination-out to the base photograph or to another LINE layer.
 function paintGroup(target,group,large){
   const first=group[0];
-  const paint=c=>first.kind==='pen'?drawBrush(c,group,large):render(first,c);
+  const paint=c=>{
+    if(first.kind!=='pen')return render(first,c);
+    if(large)return drawBrush(c,group,large);
+    if(first.style!=='puffy')return drawRegions(c,group);
+    const parts=[];
+    for(const stroke of group)inkPart(parts,stroke);
+    for(const part of parts)drawBrush(c,part.items,large);
+  };
   if(!first.cuts)return paint(target);
   const m=target.getTransform();
   const pose={x:m.e,y:m.f,s:Math.abs(m.a),flipX:m.a<0,flipY:m.d<0};
@@ -322,7 +330,7 @@ function paintGroup(target,group,large){
   if(w<=0 || h<=0)return;
   const tile=document.createElement('canvas');
   tile.width=w;tile.height=h;
-  const c=tile.getContext('2d');
+  const c=tile.getContext('2d',{willReadFrequently:true});
   c.setTransform(m.a,m.b,m.c,m.d,m.e-left,m.f-top);
   paint(c);
   for(const {stroke,pose:t} of first.cuts){
@@ -372,17 +380,20 @@ function composite(action=null,previewLayer=null) {
   $('#empty').hidden = !!action || sheet.layers.some(l => l.items.length);
 }
 
-function record(changes) {
+function record(changes,painted=false) {
   sheet = {...sheet, ...changes};
   timeline.length = index + 1;
   timeline.push(sheet);
   if (timeline.length > 100) timeline.shift();
   index = timeline.length - 1;
-  restore();
+  if(painted){
+    $('#empty').hidden=true;
+    updateButtons();
+  }else restore();
 }
 
-function changeLayer(layer) {
-  record({layers:sheet.layers.map(l => l.id === layer.id ? layer : l)});
+function changeLayer(layer,painted=false) {
+  record({layers:sheet.layers.map(l => l.id === layer.id ? layer : l)},painted);
 }
 
 function addLayer(item = null) {
@@ -527,6 +538,19 @@ class DrawingMargin {
     return point.x>=-this.left && point.y>=-this.top &&
       point.x<=this.w+this.right && point.y<=this.h+this.bottom;
   }
+  tileFor(side){
+    if(!side.tile){
+      const {x,y,width,height}=side;
+      const tile=side.tile=document.createElement('canvas');
+      tile.className='draw-margin';
+      tile.setAttribute('aria-hidden','true');
+      tile.width=side.pw;tile.height=side.ph;
+      Object.assign(tile.style,{left:x/this.w*100+'%',top:y/this.h*100+'%',
+        width:width/this.w*100+'%',height:height/this.h*100+'%'});
+      this.surface.parentElement.append(tile);
+    }
+    return side.tile;
+  }
   paint(items){
     if(!this.sides.length)return;
     const bounds=items.map(item=>itemBounds(item,coordinates(item),true));
@@ -534,16 +558,7 @@ class DrawingMargin {
       const {x,y,width,height}=side;
       const needed=bounds.some(b=>b.left<x+width && b.right>x && b.top<y+height && b.bottom>y);
       if(!needed&&!side.tile)continue;
-      if(!side.tile){
-        const tile=side.tile=document.createElement('canvas');
-        tile.className='draw-margin';
-        tile.setAttribute('aria-hidden','true');
-        tile.width=side.pw;tile.height=side.ph;
-        Object.assign(tile.style,{left:x/this.w*100+'%',top:y/this.h*100+'%',
-          width:width/this.w*100+'%',height:height/this.h*100+'%'});
-        this.surface.parentElement.append(tile);
-      }
-      const paint=side.tile.getContext('2d');
+      const paint=this.tileFor(side).getContext('2d',{willReadFrequently:true});
       paint.clearRect(0,0,side.pw,side.ph);
       if(!needed)continue;
       paint.save();
@@ -703,6 +718,223 @@ function openSizeDialog({surface,current,bg,picture,marks,maker=false,apply}){
   dialog.scrollTop=0;
 }
 
+// Keep the six-second join and the original path history. Only the strokes
+// that can affect the moving pen need repainting on each frame.
+const inkExtents=new WeakMap();
+function inkBox(stroke){
+  let b=inkExtents.get(stroke);
+  if(!b){
+    const wide=['pixel','neon','blackneon','glitter'].includes(stroke.style);
+    b=itemBounds(stroke,{x:0,y:0,s:1},wide);
+    if(stroke.end!==undefined)inkExtents.set(stroke,b);
+  }
+  return b;
+}
+function intersects(a,b){
+  return a.left<=b.right&&a.right>=b.left&&a.top<=b.bottom&&a.bottom>=b.top;
+}
+
+// Rerasterizing a large Path2D with a different set of distant subpaths can
+// change edge coverage on Safari. Use identical pixel-aligned regions both
+// while drawing and when rebuilding after undo. Only visit changed regions.
+function regionSize(surface){
+  return Math.max(112,Math.min(512,Math.round(Math.max(surface.width,surface.height)/5)));
+}
+// Index finished strokes once. During a gesture the index is read-only,
+// so a cancelled stroke or a pinch leaves no phantom lines.
+class InkGrid {
+  constructor(surface){
+    this.step=regionSize(surface);
+    this.width=surface.width;
+    this.height=surface.height;
+    this.cells=new Map();
+  }
+  visit(left,top,right,bottom,visit){
+    const {step,width,height}=this;
+    const x0=Math.max(0,Math.floor(left/step)*step),y0=Math.max(0,Math.floor(top/step)*step);
+    for(let y=y0;y<Math.min(height,bottom);y+=step){
+      for(let x=x0;x<Math.min(width,right);x+=step)visit(y*width+x,x,y);
+    }
+  }
+  add(item,t){
+    const b=inkBox(item);
+    const x0=t.a*b.left+t.e,x1=t.a*b.right+t.e,y0=t.d*b.top+t.f,y1=t.d*b.bottom+t.f;
+    this.visit(Math.min(x0,x1)-2,Math.min(y0,y1)-2,Math.max(x0,x1)+2,Math.max(y0,y1)+2,(key,x,y)=>{
+      if(!this.cells.has(key))this.cells.set(key,{x,y,items:[]});
+      this.cells.get(key).items.push(item);
+    });
+  }
+  draw(c,area,stroke){
+    const t=c.getTransform();
+    const paint=(x,y,items)=>{
+      c.save();
+      c.resetTransform();
+      c.beginPath();c.rect(x,y,this.step,this.step);c.clip();
+      c.setTransform(t.a,t.b,t.c,t.d,t.e,t.f);
+      drawBrush(c,items);
+      c.restore();
+    };
+    if(area){
+      this.visit(area.left,area.top,area.right,area.bottom,(key,x,y)=>{
+        const prior=this.cells.get(key);
+        paint(x,y,prior?[...prior.items,stroke]:[stroke]);
+      });
+      if(stroke.end!==undefined)this.add(stroke,t);
+    }else for(const {x,y,items} of this.cells.values())paint(x,y,items);
+  }
+}
+function drawRegions(c,items){
+  const grid=new InkGrid(c.canvas),t=c.getTransform();
+  for(const item of items)grid.add(item,t);
+  grid.draw(c);
+}
+// Jelly shading depends on the bounds of a joined shape. Distant shapes
+// can be shaded independently, including on undo and full-resolution export.
+function inkPart(parts,stroke){
+  const b=inkBox(stroke);
+  const bounds={left:b.left-3,top:b.top-3,right:b.right+3,bottom:b.bottom+3};
+  let items=[stroke];
+  for(let i=parts.length-1;i>=0;i--){
+    const part=parts[i],p=part.bounds;
+    if(!intersects(bounds,p))continue;
+    parts.splice(i,1);
+    bounds.left=Math.min(bounds.left,p.left);
+    bounds.right=Math.max(bounds.right,p.right);
+    bounds.top=Math.min(bounds.top,p.top);
+    bounds.bottom=Math.max(bounds.bottom,p.bottom);
+    items=part.items.concat(items);
+    i=parts.length;
+  }
+  const part={bounds,items};
+  parts.push(part);
+  return part;
+}
+
+// Save the pixels before a joined run in small blocks as it reaches them.
+// One cache shared by the three editors, never a canvas per undo step.
+class PenPreview {
+  constructor(){
+    this.blocks=new Map();
+  }
+  clear(){
+    clearTimeout(this.expiry);
+    for(const grid of this.blocks.values()){
+      for(const tile of grid.values())tile.width=tile.height=0;
+    }
+    this.blocks.clear();
+    if(this.under)this.under.width=this.under.height=0;
+    if(this.cover)this.cover.width=this.cover.height=0;
+    this.cover=this.under=this.above=this.run=this.stroke=this.edges=null;
+    this.grids=new Map();
+    this.parts=[];
+  }
+  begin(action,edges,sticker=false){
+    if(this.run!==action.batch || action.kind==='erase' || this.edges!==edges){
+      this.clear();
+      this.run=action.batch;
+      this.edges=edges;
+      this.sticker=sticker;
+      if(sticker){
+        const layers=sheet.layers.filter(l=>l.visible);
+        const at=layers.indexOf(currentLayer());
+        this.above=layers.slice(at+1);
+        if(this.above.length){
+          const under=this.under=document.createElement('canvas');
+          under.width=canvas.width;under.height=canvas.height;
+          const paint=under.getContext('2d',{willReadFrequently:true});
+          for(const layer of layers.slice(0,at+1))renderLayer(layer,null,paint);
+          // Cache the upper layers for motion. Use the original blend order
+          // at pen lift to avoid rounding changes on translucent edges.
+          const cover=this.cover=document.createElement('canvas');
+          cover.width=canvas.width;cover.height=canvas.height;
+          const top=cover.getContext('2d',{willReadFrequently:true});
+          for(const layer of this.above)renderLayer(layer,null,top);
+        }
+      }
+    }
+    clearTimeout(this.expiry);
+    this.stroke=action;
+    this.drawn=0;
+  }
+  releaseAfterPause(){
+    clearTimeout(this.expiry);
+    this.expiry=setTimeout(()=>this.clear(),joinPauseMs+100);
+  }
+  snapshot(surface,x0,y0,x1,y1){
+    if(this.under)return [{tile:this.under,x:0,y:0}];
+    if(!this.blocks.has(surface))this.blocks.set(surface,new Map());
+    const grid=this.blocks.get(surface),step=384,visible=[];
+    for(let y=Math.floor(y0/step)*step;y<y1;y+=step){
+      for(let x=Math.floor(x0/step)*step;x<x1;x+=step){
+        const key=y*surface.width+x;
+        let tile=grid.get(key);
+        if(!tile){
+          tile=document.createElement('canvas');
+          const w=tile.width=Math.min(step,surface.width-x);
+          const h=tile.height=Math.min(step,surface.height-y);
+          tile.getContext('2d',{willReadFrequently:true}).drawImage(surface,x,y,w,h,0,0,w,h);
+          grid.set(key,tile);
+        }
+        visible.push({tile,x,y});
+      }
+    }
+    return visible;
+  }
+  patch(surface,items,area,sx=1,sy=1,tx=0,ty=0){
+    const gap=this.sticker?10:0;
+    const grid=this.stroke.style!=='puffy'&&this.stroke.kind==='pen';
+    const step=grid?regionSize(surface):1;
+    const x0=Math.max(gap,Math.floor((area.left*sx+tx-2)/step)*step);
+    const y0=Math.max(gap,Math.floor((area.top*sy+ty-2)/step)*step);
+    const x1=Math.min(surface.width-gap,Math.ceil((area.right*sx+tx+2)/step)*step);
+    const y1=Math.min(surface.height-gap,Math.ceil((area.bottom*sy+ty+2)/step)*step);
+    if(x0>=x1||y0>=y1)return;
+    const blocks=this.snapshot(surface,x0,y0,x1,y1);
+    const c=surface.getContext('2d',{willReadFrequently:true});
+    c.save();
+    c.beginPath();c.rect(x0,y0,x1-x0,y1-y0);c.clip();
+    c.clearRect(x0,y0,x1-x0,y1-y0);
+    for(const {tile,x,y} of blocks)c.drawImage(tile,x,y);
+    c.setTransform(sx,0,0,sy,tx,ty);
+    if(this.stroke.kind==='erase')erasePath(c,this.stroke);
+    else if(grid){
+      if(!this.grids.has(surface))this.grids.set(surface,new InkGrid(surface));
+      this.grids.get(surface).draw(c,{left:x0,top:y0,right:x1,bottom:y1},this.stroke);
+    }
+    else drawBrush(c,items);
+    if(this.cover){
+      if(this.stroke.end===undefined)c.drawImage(this.cover,0,0);
+      else for(const layer of this.above)renderLayer(layer,null,c);
+    }
+    c.restore();
+  }
+  paint(){
+    const action=this.stroke,edges=this.edges;
+    // Quadratic smoothing can move the last two segments. Earlier parts of
+    // a long line stay on screen until the final full stroke on pen lift.
+    const tail=this.drawn>3&&action.end===undefined&&action.kind==='pen'&&action.style!=='puffy';
+    let area=inkBox(tail?{...action,points:action.points.slice(this.drawn-3)}:action),items;
+    this.drawn=action.points.length;
+    if(action.style==='puffy'&&action.kind==='pen'){
+      const parts=action.end===undefined?this.parts.slice():this.parts;
+      const part=inkPart(parts,action);
+      area=part.bounds;
+      items=part.items;
+    }
+    this.patch(edges.surface,items,area);
+    if(action.end!==undefined){
+      // Once the join window closes, keep only the editable path history.
+      this.releaseAfterPause();
+    }
+    if(!this.sticker)for(const side of edges.sides){
+      if(area.left>=side.x+side.width||area.right<=side.x||
+         area.top>=side.y+side.height||area.bottom<=side.y)continue;
+      this.patch(edges.tileFor(side),items,area,edges.fx,edges.fy,edges.box.l-side.ox,edges.box.t-side.oy);
+    }
+  }
+}
+const livePen=new PenPreview();
+
 const photoEdges=new DrawingMargin(canvas);
 let outside=false;
 function syncMargins(){
@@ -742,6 +974,7 @@ function restore() {
 }
 function travel(step) {
   batch++;
+  livePen.clear();
   cancelGesture();
   picked=null;
   let resized=false;
@@ -781,6 +1014,7 @@ $('#reset').onclick = () => {
 $('#confirm-reset').onclick = () => {
   resetDialog.close();
   batch++;
+  livePen.clear();
   picked = null;
   placeNext = layersOpen = pan = false;
   settings.mode = 'pen';
@@ -931,7 +1165,10 @@ function discardStroke() {
   cancelAnimationFrame(frameId);
   frameId = 0;
   if (active) {
+    // A cancelled preview must not outlive the last committed stroke.
+    if(active.action.kind==='pen')livePen.releaseAfterPause();
     active = null;
+    beforeStroke.width=beforeStroke.height=0;
     restore();
   }
 }
@@ -1039,19 +1276,21 @@ function start(event) {
     // Keep the decoded image in the action, even if its library entry is removed.
     action = {kind:'stamp', ...point, stamp, size:unit*settings.stampSize};
   }
-  if(action.kind==='pen')groupStroke(action,line?currentLayer().items.at(-1):edits.at(-1));
-  else batch++;
-  let from=edits.length;
-  if(!line){
-    if(action.kind==='pen')while(from && edits[from-1].batch===action.batch)from--;
-    if(from===edits.length){
+  if(action.kind==='pen'){
+    groupStroke(action,line?currentLayer().items.at(-1):edits.at(-1));
+    livePen.begin(action,photoEdges,line);
+  }else{
+    batch++;
+    livePen.clear();
+    if(!line){
+      beforeStroke.width=canvas.width;
+      beforeStroke.height=canvas.height;
       const previous=beforeStroke.getContext('2d');
-      previous.clearRect(0,0,canvas.width,canvas.height);
       if(action.kind==='erase')replay(edits,previous);
       else previous.drawImage(canvas,0,0);
     }
   }
-  active={id:event.pointerId,action,from};
+  active={id:event.pointerId,action};
   previewStroke();
 }
 
@@ -1075,6 +1314,10 @@ function extend(event) {
 function previewStroke() {
   frameId = 0;
   if(active.action.kind==='adjust')return paintAdjustment(active.action);
+  if(active.action.kind==='pen'){
+    if(line)$('#empty').hidden=true;
+    return livePen.paint();
+  }
   if(!line && outside)photoEdges.paint([...edits,active.action]);
   if(active.action.kind==='erase'){
     if(line){
@@ -1094,7 +1337,7 @@ function previewStroke() {
   if (line) return composite(active.action);
   ctx.clearRect(0,0,canvas.width,canvas.height);
   ctx.drawImage(beforeStroke,0,0);
-  replay([...edits.slice(active.from),active.action],ctx);
+  render(active.action,ctx);
 }
 
 function finish(event) {
@@ -1111,6 +1354,7 @@ function finish(event) {
   action.end=performance.now();
   if(action.kind==='erase'){
     active=null;
+    beforeStroke.width=beforeStroke.height=0;
     const source=line?currentLayer().items:edits;
     const items=erasedItems(source,action);
     if(items===source)return restore();
@@ -1127,15 +1371,18 @@ function finish(event) {
   }
   if (line) {
     const layer = currentLayer();
-    active=null;
     action.format=sheet.format;
-    changeLayer({...layer,items:[...layer.items,action]});
+    const painted=action.kind==='pen';
+    if(painted)previewStroke();
+    active=null;
+    changeLayer({...layer,items:[...layer.items,action]},painted);
   } else {
     previewStroke();
+    if(action.kind==='stamp')beforeStroke.width=beforeStroke.height=0;
     active=null;
     photoEdit(edits.length,[action]);
     updateButtons();
-    syncSelection();
+    if(action.kind==='stamp')syncSelection();
   }
 }
 
@@ -1188,8 +1435,8 @@ function assignPhoto(image) {
   const {width,height}=copyPhoto(image,base);
   outside=false;
   background=null;
-  beforeStroke.width = width;
-  beforeStroke.height = height;
+  livePen.clear();
+  beforeStroke.width=beforeStroke.height=0;
   picked=null;
   photoSign.x=photoSign.y=1;
   photoHistory.length=0;
@@ -1418,6 +1665,7 @@ document.querySelectorAll('.close').forEach(btn=>btn.onclick=()=>btn.closest('di
 
 function openEditor(isLine) {
   batch++;
+  livePen.clear();
   picked=null;placeNext=false;
   line = isLine;
   layersOpen = pan = false;
@@ -1450,6 +1698,7 @@ $('#start-photo').onclick = () => {
 $('#start-line').onclick = () => openEditor(true);
 $('#back').onclick = () => {
   cancelGesture();
+  livePen.clear();
   editor.hidden = true;
   $('#home').hidden = false;
 };

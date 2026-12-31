@@ -324,7 +324,7 @@ action('report',async item=>{
  if(guest?.publicId===item.publicId){guest=null;await refreshTray()}
  detail.close();list(true);
 });
-const history=[],future=[],pc=pad.getContext('2d');
+const history=[],future=[],pc=pad.getContext('2d',{willReadFrequently:true});
 const surface=$('#maker-stage'),frame=$('#maker-frame'),edges=new DrawingMargin(pad);
 const contacts=new Map();
 let ink=colors[0][1],style='outline',drawing,erasing=false;
@@ -339,20 +339,26 @@ function note(message){
 }
 function redraw(){
  cancelAnimationFrame(renderId);renderId=0;
- const marks=drawing?[...history,drawing]:history;
+ if(drawing)return livePen.paint();
  pc.clearRect(0,0,pad.width,pad.height);
- replay(marks,pc);
- edges.paint(marks);
+ replay(history,pc);
+ edges.paint(history);
+ makerButtons();
+}
+function makerButtons(){
  $('#revert').disabled=!history.length;
  $('#maker-redo').disabled=!future.length;
  $('#maker-reset').disabled=!picture&&!history.length&&!future.length&&!stampSize;
  $('#maker-size').disabled=reading||creating;
  $('#done').disabled=reading||creating||(!picture&&!history.length);
 }
-function stop(){
+function stop(force=false){
+ const incomplete=!!drawing;
  contacts.clear();
  pair=dragging=drawing=null;
- redraw();
+ if(incomplete)livePen.releaseAfterPause();
+ if(force||incomplete)redraw();
+ else makerButtons();
 }
 function panMode(value){
  panning=value&&zoom>1;
@@ -417,6 +423,7 @@ $('#maker-size').onclick=()=>{
 };
 function resetMaker(image,size=null){
  batch++;
+ livePen.clear();
  stampSize=size;
  history.length=future.length=0;
  if(picture)picture.remove();
@@ -427,7 +434,7 @@ function resetMaker(image,size=null){
  if(image){image.alt='';image.draggable=false;frame.prepend(image)}
  edges.configure(size||!!image);
  $('#maker-note').hidden=true;
- erasing=false;sync();stop();fitMaker();
+ erasing=false;sync();stop(true);fitMaker();
 }
 function openMaker(image=null,item=null){
  returnItem=item;
@@ -506,7 +513,7 @@ makerPalette(colors);
 $('#make-open').onclick=$('#draw-new').onclick=()=>openMaker();
 function moveMark(from,to){
  if(!from.length||creating||reading)return;
- batch++;to.push(from.pop());stop();
+ batch++;to.push(from.pop());stop(true);
 }
 $('#revert').onclick=()=>moveMark(history,future);
 $('#maker-redo').onclick=()=>moveMark(future,history);
@@ -551,6 +558,7 @@ surface.onpointerdown=e=>{
  const p=localPoint(e);
  contacts.set(e.pointerId,p);
  if(contacts.size>=2){
+  if(drawing)livePen.releaseAfterPause();
   drawing=dragging=null;
   pair=fingers();redraw();return;
  }
@@ -560,6 +568,7 @@ surface.onpointerdown=e=>{
  const unit=Math.min(pad.width,pad.height)/512;
  drawing={kind:erasing?'erase':'pen',style,color:ink,size:Math.max(1,+$('#thick').value*unit),points:[q],id:e.pointerId};
  if(erasing)batch++;else groupStroke(drawing,history.at(-1));
+ livePen.begin(drawing,edges);
  redraw();
 };
 function addPoint(e){
@@ -585,9 +594,15 @@ surface.onpointerup=surface.onpointercancel=surface.onlostpointercapture=e=>{
  if(drawing?.id===e.pointerId){
   if(e.type==='pointerup'){
    addPoint(e);
-   drawing.end=performance.now();history.push(drawing);future.length=0;
+   drawing.end=performance.now();
+   redraw();
+   history.push(drawing);future.length=0;
+   drawing=null;
+   makerButtons();
+  }else{
+   livePen.releaseAfterPause();
+   drawing=null;redraw();
   }
-  drawing=null;redraw();
  }
  if(contacts.size<2)pair=null;
  else pair=fingers();
